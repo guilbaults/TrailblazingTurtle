@@ -17,7 +17,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
     
     
       
@@ -25,7 +25,7 @@
       
     
     
-      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
       
       
 
@@ -848,19 +848,19 @@
 </li>
 </ol>
 <div class="highlight"><pre><span></span><code><span class="n">JWT_OAUTH2_AUTH_ENABLED</span> <span class="o">=</span> <span class="kc">True</span>
-<span class="n">AUTHENTICATION_BACKENDS</span> <span class="o">=</span> <span class="p">[</span><span class="s1">&#39;userportal.authentication.staffOAuth2JWTBackend&#39;</span><span class="p">]</span> <span class="o">+</span> <span class="n">AUTHENTICATION_BACKENDS</span>
-<span class="n">LOGIN_URL</span> <span class="o">=</span> <span class="s1">&#39;/oauth2/login/&#39;</span>
+<span class="n">AUTHENTICATION_BACKENDS</span> <span class="o">=</span> <span class="p">[</span><span class="s1">'userportal.authentication.staffOAuth2JWTBackend'</span><span class="p">]</span> <span class="o">+</span> <span class="n">AUTHENTICATION_BACKENDS</span>
+<span class="n">LOGIN_URL</span> <span class="o">=</span> <span class="s1">'/oauth2/login/'</span>
 </code></pre></div>
 <ol>
 <li><strong>Configure your Credentials and Endpoints</strong> in <code>userportal/settings/43-oauth2jwt.py</code>:</li>
 </ol>
-<div class="highlight"><pre><span></span><code><span class="n">JWT_OAUTH2_PROVIDER_URL</span> <span class="o">=</span> <span class="s1">&#39;https://idp.example.com&#39;</span>
-<span class="n">JWT_OAUTH2_CLIENT_ID</span> <span class="o">=</span> <span class="s1">&#39;your-client-id&#39;</span>
-<span class="n">JWT_OAUTH2_CLIENT_SECRET</span> <span class="o">=</span> <span class="s1">&#39;your-client-secret&#39;</span>
+<div class="highlight"><pre><span></span><code><span class="n">JWT_OAUTH2_PROVIDER_URL</span> <span class="o">=</span> <span class="s1">'https://idp.example.com'</span>
+<span class="n">JWT_OAUTH2_CLIENT_ID</span> <span class="o">=</span> <span class="s1">'your-client-id'</span>
+<span class="n">JWT_OAUTH2_CLIENT_SECRET</span> <span class="o">=</span> <span class="s1">'your-client-secret'</span>
 </code></pre></div>
 <p>You can also specify <code>JWT_OAUTH2_AUTHORIZATION_URL</code> and <code>JWT_OAUTH2_TOKEN_URL</code> explicitly, which by default have the value of <code>JWT_OAUTH2_PROVIDER_URL/oauth2/authorize/</code> and <code>JWT_OAUTH2_PROVIDER_URL/oauth2/access_token/</code> respectively.</p>
 <p>If needed, you can specify extra token parameters with <code>JWT_OAUTH2_EXTRA_TOKEN_PARAMS</code>. This allows to pass additional information to the OAUTH2 endpoint. For OpenEdX, define
-   <div class="highlight"><pre><span></span><code><span class="n">JWT_OAUTH2_EXTRA_TOKEN_PARAMS</span> <span class="o">=</span> <span class="p">{</span><span class="s1">&#39;token_type&#39;</span><span class="p">:</span> <span class="s1">&#39;jwt&#39;</span><span class="p">}</span>
+   <div class="highlight"><pre><span></span><code><span class="n">JWT_OAUTH2_EXTRA_TOKEN_PARAMS</span> <span class="o">=</span> <span class="p">{</span><span class="s1">'token_type'</span><span class="p">:</span> <span class="s1">'jwt'</span><span class="p">}</span>
 </code></pre></div></p>
 <ol>
 <li><strong>Map access and staff roles</strong> based on the claims structure:</li>
@@ -870,7 +870,7 @@
 
 <span class="c1"># Automatically set user.is_staff based on claim values</span>
 <span class="n">JWT_OAUTH2_STAFF_ATTRIBUTES</span> <span class="o">=</span> <span class="p">[</span>
-    <span class="p">(</span><span class="s1">&#39;administrator&#39;</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
+    <span class="p">(</span><span class="s1">'administrator'</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
 <span class="p">]</span>
 </code></pre></div>
 
@@ -925,7 +925,7 @@
       <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["content.code.copy"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
       
     
   </body>

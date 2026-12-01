@@ -19,7 +19,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
     
     
       
@@ -27,7 +27,7 @@
       
     
     
-      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
       
       
 
@@ -838,32 +838,32 @@
 <ol>
 <li><strong>Enable the application and backend</strong> in <code>userportal/settings/42-oidc.py</code> by uncommenting the setup lines:</li>
 </ol>
-<div class="highlight"><pre><span></span><code><span class="n">INSTALLED_APPS</span> <span class="o">+=</span> <span class="p">[</span><span class="s1">&#39;mozilla_django_oidc&#39;</span><span class="p">]</span>
-<span class="n">AUTHENTICATION_BACKENDS</span> <span class="o">=</span> <span class="p">[</span><span class="s1">&#39;userportal.authentication.staffOIDCBackend&#39;</span><span class="p">]</span> <span class="o">+</span> <span class="n">AUTHENTICATION_BACKENDS</span>
-<span class="n">LOGIN_URL</span> <span class="o">=</span> <span class="s1">&#39;/oidc/authenticate/&#39;</span>
+<div class="highlight"><pre><span></span><code><span class="n">INSTALLED_APPS</span> <span class="o">+=</span> <span class="p">[</span><span class="s1">'mozilla_django_oidc'</span><span class="p">]</span>
+<span class="n">AUTHENTICATION_BACKENDS</span> <span class="o">=</span> <span class="p">[</span><span class="s1">'userportal.authentication.staffOIDCBackend'</span><span class="p">]</span> <span class="o">+</span> <span class="n">AUTHENTICATION_BACKENDS</span>
+<span class="n">LOGIN_URL</span> <span class="o">=</span> <span class="s1">'/oidc/authenticate/'</span>
 </code></pre></div>
 <ol>
 <li><strong>Configure your OIDC Client Credentials and Endpoints</strong> in <code>userportal/settings/42-oidc.py</code> (or a local overrides file like <code>99-local.py</code>):</li>
 </ol>
-<div class="highlight"><pre><span></span><code><span class="n">OIDC_OP_AUTHORIZATION_ENDPOINT</span> <span class="o">=</span> <span class="s1">&#39;https://your-idp.example.com/auth&#39;</span>
-<span class="n">OIDC_OP_TOKEN_ENDPOINT</span> <span class="o">=</span> <span class="s1">&#39;https://your-idp.example.com/token&#39;</span>
-<span class="n">OIDC_OP_USERINFO_ENDPOINT</span> <span class="o">=</span> <span class="s1">&#39;https://your-idp.example.com/userinfo&#39;</span>
-<span class="n">OIDC_OP_JWKS_ENDPOINT</span> <span class="o">=</span> <span class="s1">&#39;https://your-idp.example.com/jwks&#39;</span>
+<div class="highlight"><pre><span></span><code><span class="n">OIDC_OP_AUTHORIZATION_ENDPOINT</span> <span class="o">=</span> <span class="s1">'https://your-idp.example.com/auth'</span>
+<span class="n">OIDC_OP_TOKEN_ENDPOINT</span> <span class="o">=</span> <span class="s1">'https://your-idp.example.com/token'</span>
+<span class="n">OIDC_OP_USERINFO_ENDPOINT</span> <span class="o">=</span> <span class="s1">'https://your-idp.example.com/userinfo'</span>
+<span class="n">OIDC_OP_JWKS_ENDPOINT</span> <span class="o">=</span> <span class="s1">'https://your-idp.example.com/jwks'</span>
 
-<span class="n">OIDC_RP_CLIENT_ID</span> <span class="o">=</span> <span class="s1">&#39;your-client-id&#39;</span>
-<span class="n">OIDC_RP_CLIENT_SECRET</span> <span class="o">=</span> <span class="s1">&#39;your-client-secret&#39;</span>
+<span class="n">OIDC_RP_CLIENT_ID</span> <span class="o">=</span> <span class="s1">'your-client-id'</span>
+<span class="n">OIDC_RP_CLIENT_SECRET</span> <span class="o">=</span> <span class="s1">'your-client-secret'</span>
 </code></pre></div>
 <ol>
 <li><strong>Map access and staff roles</strong> based on the returned OIDC claims:</li>
 </ol>
 <div class="highlight"><pre><span></span><code><span class="c1"># Only allow users with specific claims to log in</span>
 <span class="n">OIDC_REQUIRED_ACCESS_ATTRIBUTES</span> <span class="o">=</span> <span class="p">[</span>
-    <span class="p">(</span><span class="s1">&#39;email_verified&#39;</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
+    <span class="p">(</span><span class="s1">'email_verified'</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
 <span class="p">]</span>
 
 <span class="c1"># Automatically set user.is_staff based on OIDC claim values (e.g. group membership)</span>
 <span class="n">OIDC_STAFF_ATTRIBUTES</span> <span class="o">=</span> <span class="p">[</span>
-    <span class="p">(</span><span class="s1">&#39;groups&#39;</span><span class="p">,</span> <span class="s1">&#39;portal-staff&#39;</span><span class="p">)</span>
+    <span class="p">(</span><span class="s1">'groups'</span><span class="p">,</span> <span class="s1">'portal-staff'</span><span class="p">)</span>
 <span class="p">]</span>
 </code></pre></div>
 <p>For more details on available configurations, refer to the <a href="https://mozilla-django-oidc.readthedocs.io/">mozilla-django-oidc documentation</a>.</p>
@@ -919,7 +919,7 @@
       <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["content.code.copy"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
       
     
   </body>

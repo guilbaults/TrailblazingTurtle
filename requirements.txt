@@ -5,7 +5,7 @@ charset-normalizer==3.3.2
 cryptography==50.0.0
 dateparser==1.2.0
 defusedxml==0.7.1
-Django==5.2.17
+Django==5.2.20
 django-bootstrap-pagination @ git+https://github.com/teejaydub/django-bootstrap-pagination@82ea7a213860a741890f324e025f6ec215f24a32
 django-crispy-forms==2.2
 django-debug-toolbar==4.4.6

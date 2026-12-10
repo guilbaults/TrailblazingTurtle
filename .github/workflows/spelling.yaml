@@ -1,12 +1,6 @@
 name: Check spelling
 
-on: 
-  push:
-    branches:
-    - main
-  pull_request:
-    branches:
-    - main
+on: [push, pull_request]
 
 permissions:
   contents: read
@@ -19,5 +13,6 @@ jobs:
     - uses: codespell-project/actions-codespell@master
       with:
         check_filenames: true
-        ignore_words_list: keypair
+        # ro: the read-only mount option in tests/fixtures/docker-compose.yml
+        ignore_words_list: keypair,ro
         skip: ./locale/fr/LC_MESSAGES/django.po,./locale/fr/LC_MESSAGES/djangojs.po,./mii-parser.py,./userportal/settings/30-cluster.py

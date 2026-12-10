@@ -63,7 +63,11 @@ class JobstatsTestCase(CustomTestCase):
                     jobid=job[1],
                     graph_type=graph_type))
                 self.assertEqual(response.status_code, 200)
-                self.assertJSONKeys(response, ['data', 'layout'])
+                # some views also return a 'config' key for the plotly
+                # pan/zoom, so only check for the mandatory keys
+                json = response.json()
+                self.assertIn('data', json)
+                self.assertIn('layout', json)
 
     def test_user_jobstats_job_cost(self):
         for job in settings.TESTS_JOBSTATS:

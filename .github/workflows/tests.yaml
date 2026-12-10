@@ -1,0 +1,18 @@
+name: Tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    # Run the tests only when the flake8 and spelling checks pass
+    needs: [flake8, codespell]
+    runs-on: ubuntu-latest
+    name: Test the production image against the fixture stack
+    steps:
+      - name: Check out source repository
+        uses: actions/checkout@v2
+      - name: Run the test suite against the local fixture stack
+        run: bash tests/run-tests.sh

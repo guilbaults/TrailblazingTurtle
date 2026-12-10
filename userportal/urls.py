@@ -78,6 +78,8 @@ if getattr(settings, 'JWT_OAUTH2_AUTH_ENABLED', False):
     ]
 
 if 'jobstats' in settings.INSTALLED_APPS:
+    from jobstats.mcp import mcp_view
+    urlpatterns.append(path('mcp/', mcp_view))
     urlpatterns.append(path('secure/jobstats/', include('jobstats.urls')))
 
 if 'accountstats' in settings.INSTALLED_APPS:
@@ -103,3 +105,6 @@ if 'search' in settings.INSTALLED_APPS:
 
 if 'nodes' in settings.INSTALLED_APPS:
     urlpatterns.append(path('secure/nodes/', include('nodes.urls')))
+
+if 'tokens' in settings.INSTALLED_APPS:
+    urlpatterns.append(path('secure/api-access/', include('tokens.urls')))

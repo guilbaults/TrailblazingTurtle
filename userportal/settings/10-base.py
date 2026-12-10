@@ -53,6 +53,8 @@ INSTALLED_APPS = [
     'rest_framework',
     'rest_framework.authtoken',
     'bootstrap_pagination',
+
+    'tokens',
 ]
 
 MIDDLEWARE = []
@@ -170,18 +172,22 @@ SETTINGS_EXPORT = [
     'OTHER_PORTALS',
     'BASE_URL',
     'DEMO',
+    'TOKEN_EXPIRE_DAYS',
 ]
 
 INTERNAL_IPS = [
     '127.0.0.1',
 ]
 
+# API tokens stop working after this many days
+TOKEN_EXPIRE_DAYS = 30
+
 REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAdminUser',
     ],
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework.authentication.TokenAuthentication',
+        'tokens.auth.ExpiringTokenAuthentication',
         'rest_framework.authentication.SessionAuthentication',
     ],
     'DEFAULT_RENDERER_CLASSES': (

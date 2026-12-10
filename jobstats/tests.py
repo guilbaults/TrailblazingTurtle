@@ -1,6 +1,15 @@
+import json
+
+from datetime import timedelta
+
 from django.conf import settings
+from django.utils import timezone
 from tests.tests import CustomTestCase
 from jobstats.models import JobScript
+from rest_framework.authtoken.models import Token
+from slurm.models import AssocTable, JobTable
+from tokens.models import TokenLabel
+from userportal.common import username_to_uid
 
 
 class JobstatsTestCase(CustomTestCase):
@@ -116,3 +125,268 @@ echo 'Bye World!'"""
         self.assertNotContains(response, 'Submitted job script is not available')
         self.assertContains(response, 'Hello World!')
         self.assertContains(response, 'Line 3: sleep command is used')
+
+    def test_user_jobstats_job_range_too_large(self):
+        # A range of job ids wider than the limit is rejected
+        response = self.user_client.get('/secure/jobstats/{user}/1-999999999999/'.format(
+            user=settings.TESTS_USER))
+        self.assertEqual(response.status_code, 404)
+
+
+class McpRequestMixin:
+    """Helpers to send JSON-RPC 2.0 requests to the MCP endpoint"""
+
+    def mcp_post(self, client, token, method, params=None):
+        payload = {'jsonrpc': '2.0', 'id': 1, 'method': method}
+        if params is not None:
+            payload['params'] = params
+        return client.post(
+            '/mcp/',
+            data=json.dumps(payload),
+            content_type='application/json',
+            HTTP_AUTHORIZATION='Token {}'.format(token))
+
+    def mcp_tool_call(self, client, token, name, arguments=None):
+        response = self.mcp_post(client, token, 'tools/call', {'name': name, 'arguments': arguments or {}})
+        self.assertEqual(response.status_code, 200)
+        result = response.json()['result']
+        self.assertIn('content', result)
+        return result
+
+
+class McpTestCase(McpRequestMixin, JobstatsTestCase):
+    """Test the MCP endpoint at /mcp"""
+
+    def test_requires_token(self):
+        payload = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize'})
+        # An anonymous client is rejected, with the auth scheme named so
+        # that a client stops trying to start an OAuth flow
+        response = self.client.post('/mcp/', data=payload, content_type='application/json')
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.headers.get('WWW-Authenticate'), 'Token')
+        # A wrong token is rejected
+        response = self.user_client.post('/mcp/', data=payload, content_type='application/json',
+                                         HTTP_AUTHORIZATION='Token badtoken')
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.headers.get('WWW-Authenticate'), 'Token')
+
+    def test_expired_portal_token_rejected(self):
+        # A portal token (one that has a label) that is older than
+        # TOKEN_EXPIRE_DAYS is rejected, like on the REST API
+        token = Token.objects.create(user=self.testuser)
+        TokenLabel.objects.create(token=token, label='my script', portal_created=True)
+        Token.objects.filter(key=token.key).update(
+            created=timezone.now() - timedelta(days=settings.TOKEN_EXPIRE_DAYS + 1))
+        response = self.mcp_post(self.client, token.key, 'initialize')
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.headers.get('WWW-Authenticate'), 'Token')
+
+    def test_get_not_allowed(self):
+        token = Token.objects.create(user=self.testuser)
+        response = self.client.get('/mcp/', HTTP_AUTHORIZATION='Token {}'.format(token.key))
+        self.assertEqual(response.status_code, 405)
+
+    def test_initialize(self):
+        token = Token.objects.create(user=self.testuser)
+        response = self.mcp_post(self.client, token.key, 'initialize')
+        self.assertEqual(response.status_code, 200)
+        result = response.json()['result']
+        self.assertEqual(result['serverInfo']['name'], 'userportal')
+        self.assertIn('protocolVersion', result)
+
+    def test_initialize_negotiates_protocol_version(self):
+        # The server must answer with a protocol version the client knows,
+        # otherwise the client aborts the connection and falls back to
+        # its own OAuth flow
+        from mcp.types import DEFAULT_NEGOTIATED_VERSION
+        token = Token.objects.create(user=self.testuser)
+        response = self.mcp_post(self.client, token.key, 'initialize',
+                                 {'protocolVersion': '2025-06-18'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['result']['protocolVersion'], '2025-06-18')
+        # An unknown version falls back to the default negotiated version
+        response = self.mcp_post(self.client, token.key, 'initialize',
+                                 {'protocolVersion': '1999-01-01'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['result']['protocolVersion'], DEFAULT_NEGOTIATED_VERSION)
+
+    def test_unknown_method(self):
+        token = Token.objects.create(user=self.testuser)
+        response = self.mcp_post(self.client, token.key, 'broken/method')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['error']['code'], -32601)
+
+    def test_tools_list(self):
+        token = Token.objects.create(user=self.testuser)
+        response = self.mcp_post(self.client, token.key, 'tools/list')
+        self.assertEqual(response.status_code, 200)
+        tools = response.json()['result']['tools']
+        self.assertEqual([tool['name'] for tool in tools],
+                         ['list_jobs', 'job_details', 'job_timeseries', 'user_summary'])
+
+    def test_list_jobs(self):
+        token = Token.objects.create(user=self.testuser)
+        result = self.mcp_tool_call(self.client, token.key, 'list_jobs')
+        self.assertFalse(result['isError'])
+        data = json.loads(result['content'][0]['text'])
+        self.assertIn(settings.TESTS_JOBSTATS[0][1], [job['job_id'] for job in data['jobs']])
+
+    def test_list_jobs_other_user_forbidden(self):
+        token = Token.objects.create(user=self.testuser)
+        result = self.mcp_tool_call(self.client, token.key, 'list_jobs', {'username': settings.TESTS_ADMIN})
+        self.assertTrue(result['isError'])
+
+    def test_list_jobs_staff(self):
+        token = Token.objects.create(user=self.testadmin)
+        result = self.mcp_tool_call(self.client, token.key, 'list_jobs', {'username': settings.TESTS_USER})
+        self.assertFalse(result['isError'], result['content'][0]['text'])
+        data = json.loads(result['content'][0]['text'])
+        self.assertGreater(data['count'], 0)
+
+    def test_job_details(self):
+        token = Token.objects.create(user=self.testuser)
+        username, jobid = settings.TESTS_JOBSTATS[0]
+        result = self.mcp_tool_call(self.client, token.key, 'job_details',
+                                    {'username': username, 'job_id': str(jobid)})
+        self.assertFalse(result['isError'], result['content'][0]['text'])
+        data = json.loads(result['content'][0]['text'])
+        self.assertEqual(data['job_id'], jobid)
+        self.assertIn('metrics', data)
+        self.assertIn('comments', data)
+
+    def test_job_details_forbidden(self):
+        token = Token.objects.create(user=self.testuser)
+        result = self.mcp_tool_call(self.client, token.key, 'job_details',
+                                    {'username': settings.TESTS_ADMIN, 'job_id': '1'})
+        self.assertTrue(result['isError'])
+
+    def test_job_timeseries(self):
+        token = Token.objects.create(user=self.testuser)
+        username, jobid = settings.TESTS_JOBSTATS[0]
+        result = self.mcp_tool_call(self.client, token.key, 'job_timeseries',
+                                    {'username': username, 'job_id': str(jobid), 'metric': 'cpu'})
+        self.assertFalse(result['isError'], result['content'][0]['text'])
+        data = json.loads(result['content'][0]['text'])
+        self.assertIn('data', data)
+        self.assertIn('layout', data)
+
+    def test_user_summary(self):
+        token = Token.objects.create(user=self.testuser)
+        result = self.mcp_tool_call(self.client, token.key, 'user_summary')
+        self.assertFalse(result['isError'], result['content'][0]['text'])
+        data = json.loads(result['content'][0]['text'])
+        self.assertEqual(data['username'], settings.TESTS_USER)
+
+    def test_token_on_rest_api(self):
+        # The API token also authenticates the REST API
+        token = Token.objects.create(user=self.testuser)
+        response = self.client.get('/api/jobs/?format=datatables',
+                                   HTTP_AUTHORIZATION='Token {}'.format(token.key))
+        self.assertEqual(response.status_code, 200)
+        self.assertJSONKeys(response, ['draw', 'recordsTotal', 'recordsFiltered', 'data'])
+
+    def test_mcp_batch_too_large(self):
+        # A batch is limited to 10 requests
+        token = Token.objects.create(user=self.testuser)
+        batch = [{'jsonrpc': '2.0', 'id': i, 'method': 'ping'} for i in range(11)]
+        response = self.client.post('/mcp/', data=json.dumps(batch),
+                                    content_type='application/json',
+                                    HTTP_AUTHORIZATION='Token {}'.format(token.key))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['error']['code'], -32600)
+
+    def test_mcp_body_too_large(self):
+        # A body larger than 1 MB is rejected
+        token = Token.objects.create(user=self.testuser)
+        body = '[' + 'null' * (1024 * 1024) + ']'
+        response = self.client.post('/mcp/', data=body,
+                                    content_type='application/json',
+                                    HTTP_AUTHORIZATION='Token {}'.format(token.key))
+        self.assertEqual(response.status_code, 413)
+
+    def test_mcp_invalid_params(self):
+        token = Token.objects.create(user=self.testuser)
+        response = self.mcp_post(self.client, token.key, 'tools/call', params=['list_jobs'])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['error']['code'], -32602)
+
+    def test_mcp_invalid_arguments(self):
+        token = Token.objects.create(user=self.testuser)
+        response = self.mcp_post(self.client, token.key, 'tools/call',
+                                 {'name': 'list_jobs', 'arguments': ['PENDING']})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['error']['code'], -32602)
+
+    def test_list_jobs_state_must_be_string(self):
+        token = Token.objects.create(user=self.testuser)
+        result = self.mcp_tool_call(self.client, token.key, 'list_jobs', {'state': ['PENDING']})
+        self.assertTrue(result['isError'])
+
+    def test_job_details_range_too_large(self):
+        # A range of job ids wider than the limit is rejected
+        token = Token.objects.create(user=self.testuser)
+        result = self.mcp_tool_call(self.client, token.key, 'job_details',
+                                    {'username': settings.TESTS_USER, 'job_id': '1-999999999999'})
+        self.assertTrue(result['isError'])
+
+
+class ApiAccessControlTestCase(McpRequestMixin, CustomTestCase):
+    """A user must not be able to fetch another user's information through the API"""
+
+    OTHER_JOB_ID = 999999
+
+    def tearDown(self):
+        # The slurm fixture database is shared by all the tests, so
+        # remove the job that the tests create
+        JobTable.objects.using('slurm').filter(id_job=self.OTHER_JOB_ID).delete()
+        super().tearDown()
+
+    def create_other_user_job(self):
+        # A job owned by the other user (admin): if the API leaks
+        # another user's information, this job shows up in the results.
+        # .using('slurm') targets the slurm alias explicitly, because
+        # the database router does not route ORM writes to it
+        assoc = AssocTable.objects.get(user=settings.TESTS_ADMIN)
+        now = 1799000000
+        JobTable.objects.using('slurm').create(
+            mod_time=now, deleted=0, account=assoc.acct,
+            array_max_tasks=1, array_task_pending=0, cpus_req=1,
+            derived_ec=0, exit_code=0, flags=0,
+            job_name='other-user-job', id_assoc=assoc,
+            id_array_job=0, id_array_task=0, id_job=self.OTHER_JOB_ID,
+            id_qos=1, id_resv=0, id_wckey=0,
+            id_user=username_to_uid(settings.TESTS_ADMIN), id_group=0,
+            kill_requid=0, state_reason_prev=0, mem_req=0,
+            nodes_alloc=1, partition='main', priority=0,
+            state=JobTable.StatesJob.COMPLETE.value,
+            timelimit=3600, time_submit=now, time_eligible=now,
+            time_start=now + 36, time_end=now + 36,
+            time_suspended=0, gres_used='', wckey='',
+            work_dir='/home/admin', tres_alloc='', tres_req='')
+
+    def assert_own_jobs_only(self, response):
+        self.assertEqual(response.status_code, 200)
+        jobs = response.json()['results']
+        self.assertNotIn(self.OTHER_JOB_ID, [job['id_job'] for job in jobs])
+        for job in jobs:
+            self.assertEqual(job['username'], settings.TESTS_USER)
+
+    def test_rest_api_user_cannot_fetch_other_user_jobs(self):
+        self.create_other_user_job()
+        # The username filter is staff-only: a regular user only
+        # gets their own jobs
+        self.assert_own_jobs_only(self.user_client.get(
+            '/api/jobs/?format=json&username={}'.format(settings.TESTS_ADMIN)))
+        # The other user's account cannot be read either
+        assoc = AssocTable.objects.get(user=settings.TESTS_ADMIN)
+        self.assert_own_jobs_only(self.user_client.get(
+            '/api/jobs/?format=json&account={}'.format(assoc.acct)))
+
+    def test_mcp_user_cannot_fetch_other_user_info(self):
+        token = Token.objects.create(user=self.testuser)
+        result = self.mcp_tool_call(self.client, token.key, 'list_jobs',
+                                    {'username': settings.TESTS_ADMIN})
+        self.assertTrue(result['isError'])
+        result = self.mcp_tool_call(self.client, token.key, 'user_summary',
+                                    {'username': settings.TESTS_ADMIN})
+        self.assertTrue(result['isError'])

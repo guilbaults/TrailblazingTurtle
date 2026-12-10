@@ -118,6 +118,10 @@ GPU_SHORT_NAME = {
 prom = Prometheus(settings.PROMETHEUS)
 
 
+# The maximum number of job ids that a single request may reference
+MAX_JOB_IDS = 1000
+
+
 def jobid_str_to_list(jobid_str):
     # split range of jobids in format 100-105,107,109,110-120 to a list of jobids
     jobs_blocks = jobid_str.split(',')
@@ -125,9 +129,15 @@ def jobid_str_to_list(jobid_str):
     for block in jobs_blocks:
         if '-' in block:
             start, end = block.split('-')
-            jobs += range(int(start), int(end) + 1)
+            start, end = int(start), int(end)
+            ids = range(start, end + 1)
         else:
-            jobs.append(int(block))
+            ids = (int(block),)
+        # A range like 1-999999999999 would materialize a list too large
+        # to process and exhaust the worker memory
+        if len(jobs) + len(ids) > MAX_JOB_IDS:
+            raise Http404()
+        jobs.extend(ids)
     return jobs
 
 
@@ -238,81 +248,152 @@ def display_gpu_id(line):
         return int(line['metric']['gpu'])
 
 
-@login_required
-def index(request):
-    return redirect('{}/'.format(request_to_username(request)))
-
-
-@login_required
-@user_or_staff
-def user(request, username):
-    uid = username_to_uid(username)
-    context = {'username': username}
-
-    running_jobs = JobTable.objects.filter(id_user=uid, state=1).all()
-    context['total_cores'] = 0
-    context['total_mem'] = 0
-    context['total_gpus'] = 0
-    for job in running_jobs:
-        info = job.parse_tres_req()
-        context['total_cores'] += info['total_cores']
-        context['total_mem'] += (info['total_mem'] * 1024 * 1024)
-        context['total_gpus'] += job.gpu_count()
-
+def user_usage_stats(username):
+    """Compute the current cpu, mem and gpu usage of a user from Prometheus"""
     now = datetime.now()
     delta = timedelta(hours=1)
+    stats = {}
+
     try:
         query_cpu = 'sum(rate(slurm_job_core_usage_total{{user="{}", {}}}[{}s]) / 1000000000)'.format(username, prom.get_filter(), prom.rate('slurm-job-exporter'))
         stats_cpu = prom.query_prometheus(query_cpu, now - delta, now)
-        context['cpu_used'] = statistics.mean(stats_cpu[1])
+        stats['cpu_used'] = statistics.mean(stats_cpu[1])
     except ValueError:
-        context['cpu_used'] = 'N/A'
+        stats['cpu_used'] = 'N/A'
 
     try:
         query_mem = 'sum(slurm_job_memory_max{{user="{}", {}}})'.format(username, prom.get_filter())
         stats_mem = prom.query_prometheus(query_mem, now - delta, now)
-        context['mem_used'] = max(stats_mem[1])
+        stats['mem_used'] = max(stats_mem[1])
     except ValueError:
-        context['mem_used'] = 'N/A'
+        stats['mem_used'] = 'N/A'
 
     try:
         query_gpu = 'sum(slurm_job_utilization_gpu{{user="{}", {}}})/100'.format(username, prom.get_filter())
         stats_gpu = prom.query_prometheus(query_gpu, now - delta, now)
-        context['gpu_used'] = max(stats_gpu[1])
+        stats['gpu_used'] = max(stats_gpu[1])
     except ValueError:
-        context['gpu_used'] = 'N/A'
+        stats['gpu_used'] = 'N/A'
 
-    if request.user.is_staff:
-        context['notes'] = Note.objects.filter(username=username).filter(deleted_at=None).order_by('-modified_at')
-
-    return render(request, 'jobstats/user.html', context)
+    return stats
 
 
-@login_required
-@user_or_staff
-def job(request, username, job_id):
-    context = context_job_info(request, username, job_id)
+def job_priority(job):
+    """Return the account priority of a job from Prometheus, or None"""
+    try:
+        query_priority = 'slurm_account_levelfs{{account="{account}", {filter}}}'.format(
+            account=job.account,
+            filter=prom.get_filter()
+        )
+        if job.time_start_dt() is not None:
+            # If the job has started, use the start time.
+            stats_priority = prom.query_prometheus(query_priority, job.time_start_dt(), job.time_start_dt() + timedelta(minutes=15))
+            return stats_priority[1][0]
+        else:
+            # Otherwise, use the current time.
+            stats_priority = prom.query_last(query_priority)
+            return stats_priority[0]['value'][1]
+    except ValueError:
+        return None
+    except IndexError:
+        return None
 
-    if context['multiple_jobs']:
-        return render(request, 'jobstats/job.html', context)
 
-    # continue with single job
-    job = context['job']
+def job_metrics(job):
+    """Compute the cpu, mem and gpu metrics of a (started) job from Prometheus"""
+    context = {}
+    job_id = str(job.id_job)
 
-    context['dependencies'] = job.dependencies()
-    context['depends_on_this'] = job.depends_on_this()
+    try:
+        query_cpu = 'sum(rate(slurm_job_core_usage_total{{slurmjobid="{}", {}}}[{}s]) / 1000000000)'.format(job_id, prom.get_filter(), prom.rate('slurm-job-exporter'))
+        stats_cpu = prom.query_prometheus(query_cpu, job.time_start_dt(), job.time_end_dt())
+        context['cpu_used'] = statistics.mean(stats_cpu[1])
+    except ValueError:
+        context['cpu_used'] = None
 
-    if job.id_array_job != 0:
-        # list all jobs in the array
-        context['array_jobs'] = JobTable.objects.filter(id_array_job=job.id_array_job).order_by('id_array_task')
+    try:
+        query_cpu_bynode = 'count(slurm_job_core_usage_total{{slurmjobid="{}", {}}}) by ({})'.format(job_id, prom.get_filter(), settings.PROM_NODE_HOSTNAME_LABEL)
+        stats_cpu_bynode = prom.query_prometheus_multiple(query_cpu_bynode, job.time_start_dt(), job.time_end_dt())
+        cpu_bynode = []
+        for node in stats_cpu_bynode:
+            node_name = node['metric'][settings.PROM_NODE_HOSTNAME_LABEL].split(':')[0]
+            cpu_bynode.append({'name': node_name, 'count': int(node['y'][0])})
+        context['cpu_bynode'] = cpu_bynode
+        context['nb_nodes_used'] = len(cpu_bynode)
+    except ValueError:
+        context['cpu_bynode'] = None
+        context['nb_nodes_used'] = 0
 
-    if request.user.is_staff:
-        context['notes'] = Note.objects.filter(Q(username=username) | Q(job_id=job_id)).filter(deleted_at=None).order_by('-modified_at')
+    try:
+        query_mem = 'sum(slurm_job_memory_max{{slurmjobid="{}", {}}})'.format(job_id, prom.get_filter())
+        stats_mem = prom.query_prometheus(query_mem, job.time_start_dt(), job.time_end_dt())
+        context['mem_used'] = max(stats_mem[1])
+    except ValueError:
+        context['mem_used'] = None
 
-    context['tres_req'] = job.parse_tres_req()
-    context['total_mem'] = context['tres_req']['total_mem'] * 1024 * 1024
-    context['nb_nodes'] = job.nodes_alloc
+    if job.gpu_count() > 0:
+        try:
+            query_gpu_util = 'sum(slurm_job_utilization_gpu{{slurmjobid="{}", {}}})'.format(job_id, prom.get_filter())
+            stats_gpu_util = prom.query_prometheus(query_gpu_util, job.time_start_dt(), job.time_end_dt())
+            context['gpu_used'] = statistics.mean(stats_gpu_util[1])
+        except ValueError:
+            context['gpu_used'] = None
 
+        try:
+            query_gpu_mem = 'sum(slurm_job_memory_usage_gpu{{slurmjobid="{}", {}}})/(1024*1024*1024)'.format(job_id, prom.get_filter())
+            stats_gpu_mem = prom.query_prometheus(query_gpu_mem, job.time_start_dt(), job.time_end_dt())
+            context['gpu_mem'] = max(stats_gpu_mem[1]) / GPU_MEMORY[job.gpu_type()] * 100
+        except ValueError:
+            context['gpu_mem'] = None
+
+        try:
+            query_gpu_power = 'sum(slurm_job_power_gpu{{slurmjobid="{}", {}}})/(1000)'.format(job_id, prom.get_filter())
+            stats_gpu_power = prom.query_prometheus(query_gpu_power, job.time_start_dt(), job.time_end_dt())
+            used_power = statistics.mean(stats_gpu_power[1]) - GPU_IDLE_POWER[job.gpu_type()]
+            context['gpu_power'] = used_power / GPU_FULL_POWER[job.gpu_type()] * 100
+        except ValueError:
+            context['gpu_power'] = None
+
+    return context
+
+
+def job_script_info(job):
+    """Return the job script of a job and its loaded modules"""
+    try:
+        job_script = JobScript.objects.get(id_job=job.id_job)
+        try:
+            return job_script, find_loaded_modules(job_script.submit_script)
+        except ValueError:
+            # Could not parse jobscript to find loaded modules
+            return job_script, None
+    except JobScript.DoesNotExist:
+        return None, None
+
+
+def job_applications(job):
+    """Return the list of applications run by a job from Prometheus, or None"""
+    job_id = str(job.id_job)
+    try:
+        query_exe = 'sum(deriv(slurm_job_process_usage_total{{slurmjobid=~"{}", {}}}[1m])) by (exe)'.format(job_id, prom.get_filter())
+        stats_exe = prom.query_prometheus_multiple(query_exe, job.time_start_dt(), job.time_end_dt())
+        applications = []
+        for exe in stats_exe:
+            # sometimes the exe is not present, skip those
+            if 'exe' in exe['metric']:
+                name = exe['metric']['exe']
+                value = statistics.mean(exe['y'])
+                if settings.DEMO:
+                    if not name.startswith('/cvmfs'):
+                        # skip non-cvmfs applications in demo mode
+                        name = '[redacted]'
+                applications.append({'name': name, 'value': value})
+        return applications
+    except ValueError:
+        return None
+
+
+def job_comments(job, context):
+    """Compute the list of comments (recommendations) for a job"""
     comments = []
     if '--dependency=singleton' in job.submit_line \
         or '--depend=singleton' in job.submit_line \
@@ -361,91 +442,15 @@ def job(request, username, job_id):
             _('This job is using a maximum quantity of switches'),
             'info')]
 
-    if 'slurm_exporter' in settings.EXPORTER_INSTALLED:
-        try:
-            query_priority = 'slurm_account_levelfs{{account="{account}", {filter}}}'.format(
-                account=job.account,
-                filter=prom.get_filter()
-            )
-            if job.time_start_dt() is not None:
-                # If the job has started, use the start time.
-                stats_priority = prom.query_prometheus(query_priority, job.time_start_dt(), job.time_start_dt() + timedelta(minutes=15))
-                context['priority'] = stats_priority[1][0]
-            else:
-                # Otherwise, use the current time.
-                stats_priority = prom.query_last(query_priority)
-                context['priority'] = stats_priority[0]['value'][1]
-        except ValueError:
-            context['priority'] = None
-        except IndexError:
-            context['priority'] = None
-
     if job.time_start_dt() is None:
-        context['comments'] = sorted(comments, key=lambda x: x.line_number)
-        return render(request, 'jobstats/job.html', context)
+        # A job that has not started cannot be analyzed any further
+        return sorted(comments, key=lambda x: x.line_number)
 
-    try:
-        query_cpu = 'sum(rate(slurm_job_core_usage_total{{slurmjobid="{}", {}}}[{}s]) / 1000000000)'.format(job_id, prom.get_filter(), prom.rate('slurm-job-exporter'))
-        stats_cpu = prom.query_prometheus(query_cpu, job.time_start_dt(), job.time_end_dt())
-        context['cpu_used'] = statistics.mean(stats_cpu[1])
-    except ValueError:
-        context['cpu_used'] = None
+    job_script, loaded_modules = job_script_info(job)
+    if job_script is not None and loaded_modules is not None:
+        comments += analyze_jobscript(job_script.submit_script, loaded_modules, job)
 
-    try:
-        query_cpu_bynode = 'count(slurm_job_core_usage_total{{slurmjobid="{}", {}}}) by ({})'.format(job_id, prom.get_filter(), settings.PROM_NODE_HOSTNAME_LABEL)
-        stats_cpu_bynode = prom.query_prometheus_multiple(query_cpu_bynode, job.time_start_dt(), job.time_end_dt())
-        cpu_bynode = []
-        for node in stats_cpu_bynode:
-            node_name = node['metric'][settings.PROM_NODE_HOSTNAME_LABEL].split(':')[0]
-            cpu_bynode.append({'name': node_name, 'count': int(node['y'][0])})
-        context['cpu_bynode'] = cpu_bynode
-        context['nb_nodes_used'] = len(cpu_bynode)
-    except ValueError:
-        context['cpu_bynode'] = None
-        context['nb_nodes_used'] = 0
-
-    try:
-        query_mem = 'sum(slurm_job_memory_max{{slurmjobid="{}", {}}})'.format(job_id, prom.get_filter())
-        stats_mem = prom.query_prometheus(query_mem, job.time_start_dt(), job.time_end_dt())
-        context['mem_used'] = max(stats_mem[1])
-    except ValueError:
-        context['mem_used'] = None
-
-    if context['gpu_count'] > 0:
-        try:
-            query_gpu_util = 'sum(slurm_job_utilization_gpu{{slurmjobid="{}", {}}})'.format(job_id, prom.get_filter())
-            stats_gpu_util = prom.query_prometheus(query_gpu_util, job.time_start_dt(), job.time_end_dt())
-            context['gpu_used'] = statistics.mean(stats_gpu_util[1])
-        except ValueError:
-            context['gpu_used'] = None
-
-        try:
-            query_gpu_mem = 'sum(slurm_job_memory_usage_gpu{{slurmjobid="{}", {}}})/(1024*1024*1024)'.format(job_id, prom.get_filter())
-            stats_gpu_mem = prom.query_prometheus(query_gpu_mem, job.time_start_dt(), job.time_end_dt())
-            context['gpu_mem'] = max(stats_gpu_mem[1]) / GPU_MEMORY[job.gpu_type()] * 100
-        except ValueError:
-            context['gpu_mem'] = None
-
-        try:
-            query_gpu_power = 'sum(slurm_job_power_gpu{{slurmjobid="{}", {}}})/(1000)'.format(job_id, prom.get_filter())
-            stats_gpu_power = prom.query_prometheus(query_gpu_power, job.time_start_dt(), job.time_end_dt())
-            used_power = statistics.mean(stats_gpu_power[1]) - GPU_IDLE_POWER[job.gpu_type()]
-            context['gpu_power'] = used_power / GPU_FULL_POWER[job.gpu_type()] * 100
-        except ValueError:
-            context['gpu_power'] = None
-
-    try:
-        context['job_script'] = JobScript.objects.get(id_job=job_id)
-        try:
-            modules = find_loaded_modules(context['job_script'].submit_script)
-            context['loaded_modules'] = modules
-            comments += analyze_jobscript(context['job_script'].submit_script, context['loaded_modules'], job)
-        except ValueError:
-            context['loaded_modules'] = None  # Could not parse jobscript to find loaded modules
-    except JobScript.DoesNotExist:
-        context['job_script'] = None
-
-    if context['cpu_used'] is not None:
+    if context.get('cpu_used') is not None:
         if context['cpu_used'] < 1 and context['tres_req']['total_cores'] > 1:
             comments += [Comment(
                 _('Less than 1 core was used on average but {} were asked for, this look like a serial job').format(context['tres_req']['total_cores']),
@@ -459,7 +464,7 @@ def job(request, username, job_id):
                 'critical',
                 graph_ids=['cpu'])]
 
-    if context['mem_used'] is not None:
+    if context.get('mem_used') is not None:
         if context['total_mem'] / 10 > context['mem_used']:
             comments += [Comment(
                 _('Less than 10% of the asked memory was used, please adjust the amount of memory requested'),
@@ -495,7 +500,7 @@ def job(request, username, job_id):
             'info')]
 
     try:
-        query_threads = 'sum(slurm_job_threads_count{{slurmjobid=~"{}", state="running", {}}})'.format(job_id, prom.get_filter())
+        query_threads = 'sum(slurm_job_threads_count{{slurmjobid=~"{}", state="running", {}}})'.format(job.id_job, prom.get_filter())
         stats_threads = prom.query_prometheus(query_threads, job.time_start_dt(), job.time_end_dt())
         running_threads = statistics.mean(stats_threads[1])
         if running_threads > 1.25 * context['tres_req']['total_cores']:
@@ -513,27 +518,129 @@ def job(request, username, job_id):
     except ValueError:
         pass
 
-    try:
-        query_exe = 'sum(deriv(slurm_job_process_usage_total{{slurmjobid=~"{}", {}}}[1m])) by (exe)'.format(job_id, prom.get_filter())
-        stats_exe = prom.query_prometheus_multiple(query_exe, job.time_start_dt(), job.time_end_dt())
-        context['applications'] = []
-        for exe in stats_exe:
-            # sometimes the exe is not present, skip those
-            if 'exe' in exe['metric']:
-                name = exe['metric']['exe']
-                value = statistics.mean(exe['y'])
-                if settings.DEMO:
-                    if not name.startswith('/cvmfs'):
-                        # skip non-cvmfs applications in demo mode
-                        name = '[redacted]'
-                context['applications'].append({'name': name, 'value': value})
-    except ValueError:
-        pass
+    return sorted(comments, key=lambda x: x.line_number)
 
-    context['comments'] = sorted(comments, key=lambda x: x.line_number)
+
+def job_cost(job):
+    """Compute the cost and energy consumption of a job"""
+    if job.used_time() is None:
+        # Job has not been run yet
+        return {}
+
+    hours = job.used_time() / 3600  # compute the duration of the job
+
+    response = {}
+    if 'redfish_exporter' in settings.EXPORTER_INSTALLED:
+        kwhs = []
+        for line in power(job, step=prom.rate('redfish_exporter')):
+            # Instead of a proper integration, we just multiply the avg power by the time
+            kw = (sum(line['y']) / len(line['y'])) / 1000  # compute the average power consumption
+            kwhs.append(kw * hours)
+        kwh = sum(kwhs)
+        response['kwh'] = kwh
+        if settings.ELECTRIC_CAR_RANGE_KM_PER_KWH:
+            response['electric_car_range_km'] = kwh * float(settings.ELECTRIC_CAR_RANGE_KM_PER_KWH)
+        if settings.ELECTRICITY_COST_PER_KWH:
+            response['electricity_cost_dollar'] = kwh * float(settings.ELECTRICITY_COST_PER_KWH)
+        if settings.COOLING_COST_PER_KWH:
+            response['cooling_cost_dollar'] = kwh * float(settings.COOLING_COST_PER_KWH)
+        if settings.CO2_KG_PER_MWH:
+            response['co2_emissions_kg'] = kwh / 1000 * float(settings.CO2_KG_PER_MWH)
+        if settings.AMORTIZATION_YEARS:
+            response['amortization_years'] = float(settings.AMORTIZATION_YEARS)
+
+    if job.gpu_count() > 0:
+        # Cost for a GPU job
+        if settings.GPU_COST_PER_HOUR:
+            response['hardware_cost_dollar'] = job.gpu_count() * settings.GPU_COST_PER_HOUR * hours
+
+        if settings.CLOUD_GPU_COST_PER_HOUR:
+            response['cloud_cost_dollar'] = job.gpu_count() * settings.CLOUD_GPU_COST_PER_HOUR * hours
+    else:
+        # Cost for a CPU job
+        if settings.CPU_CORE_COST_PER_HOUR:
+            response['hardware_cost_dollar'] = job.parse_tres_req()['total_cores'] * settings.CPU_CORE_COST_PER_HOUR * hours
+        if settings.CLOUD_CPU_CORE_COST_PER_HOUR:
+            response['cloud_cost_dollar'] = job.parse_tres_req()['total_cores'] * settings.CLOUD_CPU_CORE_COST_PER_HOUR * hours
+
+    return response
+
+
+@login_required
+def index(request):
+    return redirect('{}/'.format(request_to_username(request)))
+
+
+@login_required
+@user_or_staff
+def user(request, username):
+    uid = username_to_uid(username)
+    context = {'username': username}
+
+    running_jobs = JobTable.objects.filter(id_user=uid, state=1).all()
+    context['total_cores'] = 0
+    context['total_mem'] = 0
+    context['total_gpus'] = 0
+    for job in running_jobs:
+        info = job.parse_tres_req()
+        context['total_cores'] += info['total_cores']
+        context['total_mem'] += (info['total_mem'] * 1024 * 1024)
+        context['total_gpus'] += job.gpu_count()
+
+    context.update(user_usage_stats(username))
+
+    if request.user.is_staff:
+        context['notes'] = Note.objects.filter(username=username).filter(deleted_at=None).order_by('-modified_at')
+
+    return render(request, 'jobstats/user.html', context)
+
+
+@login_required
+@user_or_staff
+def job(request, username, job_id):
+    context = context_job_info(request, username, job_id)
+
+    if context['multiple_jobs']:
+        return render(request, 'jobstats/job.html', context)
+
+    # continue with single job
+    job = context['job']
+
+    context['dependencies'] = job.dependencies()
+    context['depends_on_this'] = job.depends_on_this()
+
+    if job.id_array_job != 0:
+        # list all jobs in the array
+        context['array_jobs'] = JobTable.objects.filter(id_array_job=job.id_array_job).order_by('id_array_task')
+
+    if request.user.is_staff:
+        context['notes'] = Note.objects.filter(Q(username=username) | Q(job_id=job_id)).filter(deleted_at=None).order_by('-modified_at')
+
+    context['tres_req'] = job.parse_tres_req()
+    context['total_mem'] = context['tres_req']['total_mem'] * 1024 * 1024
+    context['nb_nodes'] = job.nodes_alloc
+
+    if 'slurm_exporter' in settings.EXPORTER_INSTALLED:
+        context['priority'] = job_priority(job)
+
+    if job.time_start_dt() is None:
+        context['comments'] = job_comments(job, context)
+        return render(request, 'jobstats/job.html', context)
+
+    context.update(job_metrics(job))
+
+    job_script, loaded_modules = job_script_info(job)
+    context['job_script'] = job_script
+    context['loaded_modules'] = loaded_modules
+
+    applications = job_applications(job)
+    if applications is not None:
+        context['applications'] = applications
+
+    context['comments'] = job_comments(job, context)
 
     context['graph_div'] = {}
-    for comment in comments:
+    for comment in context['comments']:
         for graph in comment.graph_ids:
             context['graph_div'][graph] = comment.display_card_class()
 
@@ -1906,47 +2013,8 @@ def value_cost(request, username, job_id):
         job = JobTable.objects.filter(id_user=uid).filter(id_job=job_id).get()
     except JobTable.DoesNotExist:
         return HttpResponseNotFound('Job not found')
-    if job.used_time() is None:
-        # Job has not been run yet
-        return JsonResponse({})
 
-    hours = job.used_time() / 3600  # compute the duration of the job
-
-    response = {}
-    if 'redfish_exporter' in settings.EXPORTER_INSTALLED:
-        kwhs = []
-        for line in power(job, step=prom.rate('redfish_exporter')):
-            # Instead of a proper integration, we just multiply the avg power by the time
-            kw = (sum(line['y']) / len(line['y'])) / 1000  # compute the average power consumption
-            kwhs.append(kw * hours)
-        kwh = sum(kwhs)
-        response['kwh'] = kwh
-        if settings.ELECTRIC_CAR_RANGE_KM_PER_KWH:
-            response['electric_car_range_km'] = kwh * float(settings.ELECTRIC_CAR_RANGE_KM_PER_KWH)
-        if settings.ELECTRICITY_COST_PER_KWH:
-            response['electricity_cost_dollar'] = kwh * float(settings.ELECTRICITY_COST_PER_KWH)
-        if settings.COOLING_COST_PER_KWH:
-            response['cooling_cost_dollar'] = kwh * float(settings.COOLING_COST_PER_KWH)
-        if settings.CO2_KG_PER_MWH:
-            response['co2_emissions_kg'] = kwh / 1000 * float(settings.CO2_KG_PER_MWH)
-        if settings.AMORTIZATION_YEARS:
-            response['amortization_years'] = float(settings.AMORTIZATION_YEARS)
-
-    if job.gpu_count() > 0:
-        # Cost for a GPU job
-        if settings.GPU_COST_PER_HOUR:
-            response['hardware_cost_dollar'] = job.gpu_count() * settings.GPU_COST_PER_HOUR * hours
-
-        if settings.CLOUD_GPU_COST_PER_HOUR:
-            response['cloud_cost_dollar'] = job.gpu_count() * settings.CLOUD_GPU_COST_PER_HOUR * hours
-    else:
-        # Cost for a CPU job
-        if settings.CPU_CORE_COST_PER_HOUR:
-            response['hardware_cost_dollar'] = job.parse_tres_req()['total_cores'] * settings.CPU_CORE_COST_PER_HOUR * hours
-        if settings.CLOUD_CPU_CORE_COST_PER_HOUR:
-            response['cloud_cost_dollar'] = job.parse_tres_req()['total_cores'] * settings.CLOUD_CPU_CORE_COST_PER_HOUR * hours
-
-    return JsonResponse(response)
+    return JsonResponse(job_cost(job))
 
 
 class JobScriptViewSet(viewsets.ModelViewSet):

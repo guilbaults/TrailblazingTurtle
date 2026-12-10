@@ -1,6 +1,13 @@
 name: Documentation
 
-on: [push, pull_request]
+# The workflow runs on pull requests, on pushes to the main
+# branch and on release tag pushes.
+# The tag runs carry the documentation deploy step.
+on:
+  push:
+    branches: [main]
+    tags: ['**']
+  pull_request:
 
 permissions:
   contents: read

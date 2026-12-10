@@ -1,0 +1,4 @@
+# Configuration file of the fixture Prometheus.
+# The Prometheus has no scrape targets. The prometheus-prepare
+# service imports the fixture data (fixture.prom) as TSDB blocks.
+scrape_configs: []

@@ -1,0 +1,113 @@
+# Local test stack for the Django tests: a MariaDB server and a
+# Prometheus that contains the fixture data in prometheus/.
+#
+# tests/run-tests.sh uses this file. Run the command from the
+# repository root:
+#   docker compose -f tests/fixtures/docker-compose.yml up -d
+#
+# The prometheus-prepare service converts the prometheus/fixture.prom
+# file into TSDB blocks. It uses the command
+# `promtool tsdb --experimental create-blocks-from openmetrics`
+# (an experimental command of Prometheus 3.16 and later).
+# The prometheus service serves the blocks from the shared volume.
+services:
+  mariadb:
+    image: mariadb:10.11
+    environment:
+      MARIADB_ROOT_PASSWORD: root
+      MARIADB_USER: userportal_test
+      MARIADB_PASSWORD: userportal_password
+      MARIADB_DATABASE: userportal_test
+    ports:
+      - '3306:3306'
+    healthcheck:
+      test: ['CMD', 'healthcheck.sh', '--connect', '--innodb_initialized']
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  # One-shot service: it writes the TSDB blocks to the shared volume,
+  # then it exits.
+  # The service runs as root. The user of the prometheus service
+  # (nobody, 65534) needs to read the volume and add files to it.
+  # The service skips the import when blocks are already present
+  # (the stack runs with --keep and starts again).
+  prometheus-prepare:
+    image: prom/prometheus:v3.16.0
+    user: '0'
+    volumes:
+      - prom-data:/out
+      - ./prometheus:/in:ro
+    # The script lines fold into a single shell line.
+    # If you switch this entrypoint to the string form, Docker splits
+    # it on whitespace and breaks the double quotes.
+    entrypoint:
+      - sh
+      - -c
+      - >
+        if ls /out/0* >/dev/null 2>&1; then
+        echo TSDB blocks already present, skipping the import;
+        exit 0;
+        fi;
+        promtool tsdb --experimental create-blocks-from openmetrics /in/fixture.prom /out
+        && chown -R 65534:65534 /out
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    depends_on:
+      prometheus-prepare:
+        condition: service_completed_successfully
+    volumes:
+      - prom-data:/prometheus
+      - ./prometheus/prometheus.yml:/config/prometheus.yml:ro
+    # The fixture data is historical. Keep it well past the default
+    # retention of 15 days.
+    command: >
+      --config.file=/config/prometheus.yml
+      --storage.tsdb.path=/prometheus
+      --storage.tsdb.retention.time=10y
+    ports:
+      - '9090:9090'
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:9090/-/ready']
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  # The service runs the Django tests (or, with --keep, the portal
+  # itself) against the fixture stack.
+  # The service uses the production image (Containerfile).
+  # The tests run the code that the image carries.
+  app:
+    # The explicit tag lets the CI workflow build the image once
+    # and run the tests against that same image.
+    image: userportal:fixture
+    build:
+      context: ../..
+      dockerfile: Containerfile
+    # The command replaces the LDAP dependent helpers with the
+    # fixture values, then it starts the server.
+    # The copy must finish before the server starts.
+    # The server reads the helpers when it starts.
+    command:
+      - sh
+      - -c
+      - >
+        cp -f example/local-ci.py userportal/local.py &&
+        /opt/userportal-env/bin/python manage.py runserver 0.0.0.0:8000
+    # The port serves the portal with the fixture data.
+    # Use it for browsing with --keep.
+    ports:
+      - '8899:8000'
+    environment:
+      CI_TESTS: '1'
+      CI_TESTS_DB_HOST: mariadb
+      CI_TESTS_PROM_URL: http://prometheus:9090
+    depends_on:
+      mariadb:
+        condition: service_healthy
+      prometheus:
+        condition: service_healthy
+
+volumes:
+  prom-data:

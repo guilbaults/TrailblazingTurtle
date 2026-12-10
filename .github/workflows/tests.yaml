@@ -7,12 +7,52 @@ permissions:
 
 jobs:
   tests:
-    # Run the tests only when the flake8 and spelling checks pass
-    needs: [flake8, codespell]
     runs-on: ubuntu-latest
-    name: Test the production image against the fixture stack
+    name: Build the production image and run the tests against it
+    # The packages permission lets the push steps publish the image
+    # to the GitHub Container registry.
+    # Only release tag runs reach the push steps.
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Check out source repository
         uses: actions/checkout@v2
-      - name: Run the test suite against the local fixture stack
+      # The test suite runs only when the flake8 and the spelling
+      # steps below both pass.
+      - name: flake8 Lint
+        uses: py-actions/flake8@v2
+        with:
+          max-line-length: "200"
+          exclude: "userportal/settings/"
+      - name: Check spelling
+        uses: codespell-project/actions-codespell@master
+        with:
+          check_filenames: true
+          # ro: the read-only mount option in tests/fixtures/docker-compose.yml
+          ignore_words_list: keypair,ro
+          skip: ./locale/fr/LC_MESSAGES/django.po,./locale/fr/LC_MESSAGES/djangojs.po,./mii-parser.py,./userportal/settings/30-cluster.py
+      # The tests run against the image that this step builds.
+      # The compose file names the image userportal:fixture.
+      # run-tests.sh skips the build when APP_IMAGE_PREBUILT is set.
+      - name: Build the production image
+        run: docker build -t userportal:fixture -f Containerfile .
+      - name: Run the test suite against the image
+        env:
+          APP_IMAGE_PREBUILT: '1'
         run: bash tests/run-tests.sh
+      # The steps below push the tested image to the GitHub
+      # Container registry.
+      # They run only when a release tag reaches this repository.
+      # The tag name becomes the image tag (for example v1.9.0).
+      # Branch pushes and pull requests never push the image.
+      - name: Log in to the GitHub Container registry
+        if: github.ref_type == 'tag'
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Push the tested image
+        if: github.ref_type == 'tag'
+        run: |
+          docker tag userportal:fixture ghcr.io/guilbaults/userportal:${{ github.ref_name }}
+          docker tag userportal:fixture ghcr.io/guilbaults/userportal:latest
+          docker push ghcr.io/guilbaults/userportal:${{ github.ref_name }}
+          docker push ghcr.io/guilbaults/userportal:latest

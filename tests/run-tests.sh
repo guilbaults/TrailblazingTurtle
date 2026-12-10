@@ -13,6 +13,9 @@
 #
 # The host needs Docker only. Docker builds the app service
 # container from the production Containerfile and runs the tests in it.
+# The CI workflow pre-builds the image with that tag, then it sets
+# the APP_IMAGE_PREBUILT variable. The script then skips the build
+# and runs the tests against the pre-built image.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -31,10 +34,15 @@ cleanup() {
 trap cleanup EXIT
 
 # Start the stack. The command runs safely a second time.
-# --build rebuilds the app image.
-# The tests must run the code of the current checkout.
-# The build cache keeps the rebuild fast.
-$COMPOSE up -d --build
+if [ -n "${APP_IMAGE_PREBUILT:-}" ]; then
+    # The CI workflow pre-built the image with this tag.
+    $COMPOSE up -d
+else
+    # --build rebuilds the app image.
+    # The tests must run the code of the current checkout.
+    # The build cache keeps the rebuild fast.
+    $COMPOSE up -d --build
+fi
 
 # Wait for MariaDB
 for i in $(seq 1 60); do
@@ -53,6 +61,11 @@ for i in $(seq 1 60); do
     sleep 2
 done
 $COMPOSE exec -T prometheus wget -qO- http://127.0.0.1:9090/-/ready >/dev/null
+
+# Build the documentation, like the CI workflow does.
+# The image carries the mkdocs tools from requirements.txt.
+# The command fails the run on a broken documentation build.
+$COMPOSE exec -T app /opt/userportal-env/bin/mkdocs build --strict
 
 # The Django test runner creates the test database for the default
 # alias. The app user needs the CREATE privilege for that.

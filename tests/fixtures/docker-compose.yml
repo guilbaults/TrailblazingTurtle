@@ -79,6 +79,9 @@ services:
   # The service uses the production image (Containerfile).
   # The tests run the code that the image carries.
   app:
+    # The explicit tag lets the CI workflow build the image once
+    # and run the tests against that same image.
+    image: userportal:fixture
     build:
       context: ../..
       dockerfile: Containerfile

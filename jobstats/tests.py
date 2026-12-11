@@ -100,6 +100,16 @@ class JobstatsTestCase(CustomTestCase):
             jobid=settings.TESTS_JOBSTATS[0][1]))
         self.assertEqual(response.status_code, 403)
 
+    def test_user_jobstats_table_escapes_job_name(self):
+        # The job name comes from the slurm database and is inserted
+        # into the page by JavaScript. The render callback must
+        # HTML-escape it, otherwise a job name like '<script>...'
+        # would run in the browser.
+        response = self.user_client.get('/secure/jobstats/{user}/'.format(
+            user=settings.TESTS_USER))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "return $('<div>').text(row.job_name).html();")
+
     def test_user_jobstats_job_cost(self):
         for job in settings.TESTS_JOBSTATS:
             response = self.user_client.get('/secure/jobstats/{user}/{jobid}/value/cost.json'.format(

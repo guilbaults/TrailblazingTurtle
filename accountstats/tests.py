@@ -43,6 +43,16 @@ class AccountstatsTestCase(CustomTestCase):
             account=bad_account))
         self.assertEqual(response.status_code, 403)
 
+    def test_accountstats_table_escapes_job_name(self):
+        # The job name comes from the slurm database and is inserted
+        # into the page by JavaScript. The render callback must
+        # HTML-escape it, otherwise a job name like '<script>...'
+        # would run in the browser.
+        response = self.user_client.get('/secure/accountstats/{account}/'.format(
+            account='def-user01_cpu'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "return $('<div>').text(row.job_name).html();")
+
     def test_accountstats_graph(self):
         for alloc in settings.TESTS_ACCOUNTS:
             graphs = ['cpu_allocated', 'cpu_used', 'cpu_wasted',

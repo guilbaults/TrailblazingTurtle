@@ -255,7 +255,10 @@ $(document).ready(function() {
           if(document.getElementById("demo")){
             return '[redacted]';
           } else {
-            return row.job_name;
+            // The job name comes from the slurm database and is
+            // inserted into the page by JavaScript, so it must be
+            // HTML-escaped here.
+            return $('<div>').text(row.job_name).html();
           }
         }
       },

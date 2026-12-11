@@ -1,4 +1,6 @@
 from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.test import Client
 from tests.tests import CustomTestCase
 from jobstats.models import JobScript
 
@@ -68,6 +70,35 @@ class JobstatsTestCase(CustomTestCase):
                 json = response.json()
                 self.assertIn('data', json)
                 self.assertIn('layout', json)
+
+    def test_job_graph_ipc_access_control(self):
+        # Anonymous access to the IPC graph is redirected to login
+        response = self.client.get('/secure/jobstats/{user}/{jobid}/graph/ipc.json'.format(
+            user=settings.TESTS_JOBSTATS[0][0],
+            jobid=settings.TESTS_JOBSTATS[0][1]))
+        self.assertEqual(response.status_code, 302)
+        # The user can see the IPC graph of his own job
+        response = self.user_client.get('/secure/jobstats/{user}/{jobid}/graph/ipc.json'.format(
+            user=settings.TESTS_JOBSTATS[0][0],
+            jobid=settings.TESTS_JOBSTATS[0][1]))
+        self.assertEqual(response.status_code, 200)
+        self.assertJSONKeys(response, ['data', 'layout', 'config'])
+        # A staff user can see the IPC graph of any job
+        response = self.admin_client.get('/secure/jobstats/{user}/{jobid}/graph/ipc.json'.format(
+            user=settings.TESTS_JOBSTATS[0][0],
+            jobid=settings.TESTS_JOBSTATS[0][1]))
+        self.assertEqual(response.status_code, 200)
+
+    def test_job_graph_ipc_other_user_forbidden(self):
+        # A user cannot see the IPC graph of another user's job
+        User = get_user_model()
+        User.objects.create_user(username='otheruser', password='otherpassword')
+        client = Client()
+        client.login(username='otheruser', password='otherpassword')
+        response = client.get('/secure/jobstats/{user}/{jobid}/graph/ipc.json'.format(
+            user=settings.TESTS_JOBSTATS[0][0],
+            jobid=settings.TESTS_JOBSTATS[0][1]))
+        self.assertEqual(response.status_code, 403)
 
     def test_user_jobstats_job_cost(self):
         for job in settings.TESTS_JOBSTATS:

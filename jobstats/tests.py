@@ -1,6 +1,8 @@
 import json
 
+import os
 from datetime import timedelta
+from unittest import skipUnless
 
 from django.conf import settings
 from django.utils import timezone
@@ -335,6 +337,11 @@ class McpTestCase(McpRequestMixin, JobstatsTestCase):
         self.assertTrue(result['isError'])
 
 
+# These tests create and delete a job in the slurm database.
+# The slurm account of the development flow is read-only, so the
+# tests run only against the writable fixture database of the
+# fixture test stack (CI_TESTS).
+@skipUnless(os.environ.get('CI_TESTS'), 'needs the fixture test stack')
 class ApiAccessControlTestCase(McpRequestMixin, CustomTestCase):
     """A user must not be able to fetch another user's information through the API"""
 

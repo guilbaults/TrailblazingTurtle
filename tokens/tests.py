@@ -4,7 +4,7 @@ from django.conf import settings
 from django.utils import timezone
 from tests.tests import CustomTestCase
 from rest_framework.authtoken.models import Token
-from tokens.models import TokenLabel
+from tokens.models import TokenInfo
 
 
 class ApiTokensTestCase(CustomTestCase):
@@ -27,9 +27,12 @@ class ApiTokensTestCase(CustomTestCase):
         self.assertEqual(response.status_code, 200)
         token = Token.objects.get(user=self.testuser)
         self.assertContains(response, token.key)
-        token_label = TokenLabel.objects.get(token=token)
-        self.assertEqual(token_label.label, 'my script')
-        self.assertTrue(token_label.portal_created)
+        token_info = TokenInfo.objects.get(token=token)
+        self.assertEqual(token_info.label, 'my script')
+        self.assertTrue(token_info.portal_created)
+        # The token expires TOKEN_EXPIRE_DAYS after its creation
+        self.assertAlmostEqual((token_info.expires - token.created).total_seconds(),
+                               settings.TOKEN_EXPIRE_DAYS * 86400, places=1)
 
         # The list view only shows the last four characters
         response = self.user_client.get('/secure/api-access/')
@@ -42,7 +45,7 @@ class ApiTokensTestCase(CustomTestCase):
         response = self.user_client.post('/secure/api-access/', {'action': 'create', 'label': 'a' * 300})
         self.assertEqual(response.status_code, 200)
         token = Token.objects.get(user=self.testuser)
-        self.assertEqual(len(TokenLabel.objects.get(token=token).label), 200)
+        self.assertEqual(len(TokenInfo.objects.get(token=token).label), 200)
 
     def test_token_works_on_api(self):
         token = Token.objects.create(user=self.testuser)
@@ -52,15 +55,30 @@ class ApiTokensTestCase(CustomTestCase):
         self.assertJSONKeys(response, ['draw', 'recordsTotal', 'recordsFiltered', 'data'])
 
     def test_expired_portal_token_rejected(self):
-        # A token that is created from the portal (it has a label)
-        # stops working after TOKEN_EXPIRE_DAYS
+        # A token that is created from the portal (it has a label with an
+        # expiry date) stops working after that date
         token = Token.objects.create(user=self.testuser)
-        TokenLabel.objects.create(token=token, label='my script', portal_created=True)
-        Token.objects.filter(key=token.key).update(
-            created=timezone.now() - timedelta(days=settings.TOKEN_EXPIRE_DAYS + 1))
+        TokenInfo.objects.create(token=token, label='my script', portal_created=True,
+                                 expires=timezone.now() - timedelta(days=1))
         response = self.client.get('/api/jobs/?format=datatables',
                                    HTTP_AUTHORIZATION='Token {}'.format(token.key))
         self.assertEqual(response.status_code, 401)
+
+    def test_unexpired_portal_token_valid(self):
+        # A portal token whose expiry date is in the future still works
+        token = Token.objects.create(user=self.testuser)
+        TokenInfo.objects.create(token=token, label='my script', portal_created=True,
+                                 expires=timezone.now() + timedelta(days=1))
+        response = self.client.get('/api/jobs/?format=datatables',
+                                   HTTP_AUTHORIZATION='Token {}'.format(token.key))
+        self.assertEqual(response.status_code, 200)
+
+    def test_last_used_updated_on_api_use(self):
+        token = Token.objects.create(user=self.testuser)
+        response = self.client.get('/api/jobs/?format=datatables',
+                                   HTTP_AUTHORIZATION='Token {}'.format(token.key))
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNotNone(TokenInfo.objects.get(token=token).last_used)
 
     def test_unlabeled_token_does_not_expire(self):
         # A token that is created outside of the portal (for example
@@ -76,22 +94,22 @@ class ApiTokensTestCase(CustomTestCase):
 
     def test_user_cannot_delete_other_token(self):
         other_token = Token.objects.create(user=self.testadmin)
-        other_token_label = TokenLabel.objects.create(token=other_token, label='my script')
-        response = self.user_client.post('/secure/api-access/', {'action': 'delete', 'tokenlabel_id': other_token_label.id})
+        other_token_info = TokenInfo.objects.create(token=other_token, label='my script')
+        response = self.user_client.post('/secure/api-access/', {'action': 'delete', 'tokeninfo_id': other_token_info.id})
         self.assertEqual(response.status_code, 200)
         self.assertTrue(Token.objects.filter(key=other_token.key).exists())
 
     def test_user_deletes_own_token(self):
         token = Token.objects.create(user=self.testuser)
-        token_label = TokenLabel.objects.create(token=token, label='my script')
-        response = self.user_client.post('/secure/api-access/', {'action': 'delete', 'tokenlabel_id': token_label.id})
+        token_info = TokenInfo.objects.create(token=token, label='my script')
+        response = self.user_client.post('/secure/api-access/', {'action': 'delete', 'tokeninfo_id': token_info.id})
         self.assertEqual(response.status_code, 200)
         self.assertFalse(Token.objects.filter(key=token.key).exists())
-        self.assertFalse(TokenLabel.objects.filter(token=token).exists())
+        self.assertFalse(TokenInfo.objects.filter(token=token).exists())
 
     def test_admin_sees_all_tokens(self):
         token = Token.objects.create(user=self.testuser)
-        TokenLabel.objects.create(token=token, label='my script')
+        TokenInfo.objects.create(token=token, label='my script')
         response = self.admin_client.get('/admin/authtoken/token/')
         self.assertEqual(response.status_code, 200)
         # The key column is masked in the list display

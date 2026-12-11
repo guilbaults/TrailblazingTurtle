@@ -37,6 +37,8 @@
       <th>{% translate "Label" %}</th>
       <th>{% translate "Token" %}</th>
       <th>{% translate "Created" %}</th>
+      <th>{% translate "Last used" %}</th>
+      <th>{% translate "Expires" %}</th>
       <th></th>
     </tr>
   </thead>
@@ -46,10 +48,12 @@
       <td>{{ token.label }}</td>
       <td><code>…{{ token.key_last4 }}</code></td>
       <td>{{ token.created|date:"Y-m-d H:i" }}</td>
+      <td>{% if token.last_used %}{{ token.last_used|date:"Y-m-d H:i" }}{% else %}{% translate "Never" %}{% endif %}</td>
+      <td>{% if token.expires %}{{ token.expires|date:"Y-m-d H:i" }}{% else %}{% translate "Never" %}{% endif %}</td>
       <td>
         <form method="post">{% csrf_token %}
           <input type="hidden" name="action" value="delete">
-          <input type="hidden" name="tokenlabel_id" value="{{ token.tokenlabel_id }}">
+          <input type="hidden" name="tokeninfo_id" value="{{ token.tokeninfo_id }}">
           <button type="submit" class="btn btn-danger btn-sm" onclick="return confirm('{% translate "Revoke this token? Clients using it will lose access." %}');">{% translate "Revoke" %}</button>
         </form>
       </td>

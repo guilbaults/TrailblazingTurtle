@@ -1,6 +1,6 @@
 from django.contrib import admin
 from rest_framework.authtoken.models import Token
-from tokens.models import TokenLabel
+from tokens.models import TokenInfo
 
 
 @admin.register(Token)
@@ -16,13 +16,13 @@ class TokenAdmin(admin.ModelAdmin):
 
     def label(self, obj):
         try:
-            return obj.tokenlabel.label
-        except TokenLabel.DoesNotExist:
+            return obj.tokeninfo.label
+        except TokenInfo.DoesNotExist:
             return None
     label.short_description = 'Label'
 
 
-@admin.register(TokenLabel)
-class TokenLabelAdmin(admin.ModelAdmin):
+@admin.register(TokenInfo)
+class TokenInfoAdmin(admin.ModelAdmin):
     list_display = ['label', 'token']
     search_fields = ['token__user__username']

@@ -14,16 +14,18 @@ class Migration(migrations.Migration):
 
     operations = [
         migrations.CreateModel(
-            name='TokenLabel',
+            name='TokenInfo',
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
                 ('token', models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, to='authtoken.token')),
                 ('label', models.CharField(default='API token', max_length=200)),
                 ('portal_created', models.BooleanField(default=False)),
+                ('expires', models.DateTimeField(blank=True, null=True)),
+                ('last_used', models.DateTimeField(blank=True, null=True)),
             ],
             options={
-                'verbose_name': 'Token label',
-                'verbose_name_plural': 'Token labels',
+                'verbose_name': 'Token info',
+                'verbose_name_plural': 'Token info',
             },
         ),
     ]

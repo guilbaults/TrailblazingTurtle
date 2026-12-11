@@ -13,7 +13,7 @@ from jobstats.models import JobScript
 from jobstats.views import GPU_IDLE_POWER
 from rest_framework.authtoken.models import Token
 from slurm.models import AssocTable, JobTable
-from tokens.models import TokenLabel
+from tokens.models import TokenInfo
 from userportal.common import username_to_uid
 
 
@@ -218,12 +218,17 @@ class McpTestCase(McpRequestMixin, JobstatsTestCase):
         # A portal token (one that has a label) that is older than
         # TOKEN_EXPIRE_DAYS is rejected, like on the REST API
         token = Token.objects.create(user=self.testuser)
-        TokenLabel.objects.create(token=token, label='my script', portal_created=True)
-        Token.objects.filter(key=token.key).update(
-            created=timezone.now() - timedelta(days=settings.TOKEN_EXPIRE_DAYS + 1))
+        TokenInfo.objects.create(token=token, label='my script', portal_created=True,
+                                 expires=timezone.now() - timedelta(days=1))
         response = self.mcp_post(self.client, token.key, 'initialize')
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.headers.get('WWW-Authenticate'), 'Token')
+
+    def test_last_used_updated_on_mcp_use(self):
+        token = Token.objects.create(user=self.testuser)
+        response = self.mcp_post(self.client, token.key, 'initialize')
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNotNone(TokenInfo.objects.get(token=token).last_used)
 
     def test_deactivated_user_token_rejected(self):
         # A token of a deactivated user is rejected, like on the REST

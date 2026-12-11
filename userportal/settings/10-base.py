@@ -51,7 +51,6 @@ INSTALLED_APPS = [
 
     # system modules
     'rest_framework',
-    'rest_framework.authtoken',
     'bootstrap_pagination',
 
     'tokens',

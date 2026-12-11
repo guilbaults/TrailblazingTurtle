@@ -1,5 +1,21 @@
+from django.conf import settings
 from django.db import models
-from rest_framework.authtoken.models import Token
+from rest_framework.authtoken.models import Token as DrfToken
+
+
+class Token(DrfToken):
+    """An API token for the portal: the DRF stock token model, with the user
+    as a foreign key so that a user can have several tokens
+
+    rest_framework.authtoken is not in INSTALLED_APPS, the stock model is
+    abstract: this class is the concrete table behind it
+    """
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, related_name='auth_token',
+        on_delete=models.CASCADE, verbose_name='User')
+
+    class Meta(DrfToken.Meta):
+        abstract = False
 
 
 class TokenInfo(models.Model):

@@ -21,7 +21,7 @@ from django.db.models import ObjectDoesNotExist
 from django.http import Http404, HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 
-from rest_framework.authtoken.models import Token
+from tokens.models import Token
 
 from mcp import types
 

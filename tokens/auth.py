@@ -2,7 +2,7 @@ from django.utils import timezone
 from rest_framework import exceptions
 from rest_framework.authentication import TokenAuthentication
 
-from tokens.models import TokenInfo
+from tokens.models import Token, TokenInfo
 
 
 def is_expired(token):
@@ -31,6 +31,8 @@ def touch_last_used(token):
 
 class ExpiringTokenAuthentication(TokenAuthentication):
     """TokenAuthentication that expires the portal tokens after settings.TOKEN_EXPIRE_DAYS"""
+
+    model = Token
 
     def authenticate_credentials(self, key):
         user, token = super().authenticate_credentials(key)

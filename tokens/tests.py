@@ -3,7 +3,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.utils import timezone
 from tests.tests import CustomTestCase
-from rest_framework.authtoken.models import Token
+from tokens.models import Token
 from tokens.models import TokenInfo
 
 
@@ -46,6 +46,18 @@ class ApiTokensTestCase(CustomTestCase):
         self.assertEqual(response.status_code, 200)
         token = Token.objects.get(user=self.testuser)
         self.assertEqual(len(TokenInfo.objects.get(token=token).label), 200)
+
+    def test_user_creates_multiple_tokens(self):
+        # A user can have several tokens, all of them working on the API
+        for label in ('my script', 'my mcp client'):
+            response = self.user_client.post('/secure/api-access/', {'action': 'create', 'label': label})
+            self.assertEqual(response.status_code, 200)
+        tokens = Token.objects.filter(user=self.testuser)
+        self.assertEqual(tokens.count(), 2)
+        for token in tokens:
+            response = self.client.get('/api/jobs/?format=datatables',
+                                       HTTP_AUTHORIZATION='Token {}'.format(token.key))
+            self.assertEqual(response.status_code, 200)
 
     def test_token_works_on_api(self):
         token = Token.objects.create(user=self.testuser)
@@ -110,7 +122,7 @@ class ApiTokensTestCase(CustomTestCase):
     def test_admin_sees_all_tokens(self):
         token = Token.objects.create(user=self.testuser)
         TokenInfo.objects.create(token=token, label='my script')
-        response = self.admin_client.get('/admin/authtoken/token/')
+        response = self.admin_client.get('/admin/tokens/token/')
         self.assertEqual(response.status_code, 200)
         # The key column is masked in the list display
         # (the token key is the primary key of the model, so it is

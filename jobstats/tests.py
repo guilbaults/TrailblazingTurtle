@@ -11,7 +11,7 @@ from django.utils import timezone
 from tests.tests import CustomTestCase
 from jobstats.models import JobScript
 from jobstats.views import GPU_IDLE_POWER
-from rest_framework.authtoken.models import Token
+from tokens.models import Token
 from slurm.models import AssocTable, JobTable
 from tokens.models import TokenInfo
 from userportal.common import username_to_uid
@@ -169,6 +169,28 @@ echo 'Bye World!'"""
         self.assertNotContains(response, 'Submitted job script is not available')
         self.assertContains(response, 'Hello World!')
         self.assertContains(response, 'Line 3: sleep command is used')
+
+    def test_api_jobscript_post_with_admin_generated_token(self):
+        # A key generated from the Django admin is a plain token (it has
+        # no TokenInfo row, so it never expires): a staff user posts a
+        # jobscript to the API with it
+        job = settings.TESTS_JOBSTATS[0]
+        post = {'id_job': job[1], 'submit_script': "#!/bin/bash\necho 'Hello World!'"}
+        # Only an admin can post a jobscript: an anonymous client is
+        # rejected, and a regular user's token is forbidden
+        response = self.client.post('/api/jobscripts/', post)
+        self.assertEqual(response.status_code, 401)
+        user_token = Token.objects.create(user=self.testuser)
+        response = self.client.post('/api/jobscripts/', post,
+                                    HTTP_AUTHORIZATION='Token {}'.format(user_token.key))
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(JobScript.objects.filter(id_job=job[1]).exists())
+        admin_token = Token.objects.create(user=self.testadmin)
+        response = self.client.post('/api/jobscripts/', post,
+                                    HTTP_AUTHORIZATION='Token {}'.format(admin_token.key))
+        self.assertEqual(response.status_code, 201)
+        jobscript = JobScript.objects.get(id_job=job[1])
+        self.assertEqual(jobscript.submit_script, "#!/bin/bash\necho 'Hello World!'")
 
     def test_user_jobstats_job_range_too_large(self):
         # A range of job ids wider than the limit is rejected

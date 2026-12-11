@@ -184,6 +184,16 @@ class McpTestCase(McpRequestMixin, JobstatsTestCase):
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.headers.get('WWW-Authenticate'), 'Token')
 
+    def test_deactivated_user_token_rejected(self):
+        # A token of a deactivated user is rejected, like on the REST
+        # API, even before the token expires
+        token = Token.objects.create(user=self.testuser)
+        self.testuser.is_active = False
+        self.testuser.save()
+        response = self.mcp_post(self.client, token.key, 'initialize')
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.headers.get('WWW-Authenticate'), 'Token')
+
     def test_get_not_allowed(self):
         token = Token.objects.create(user=self.testuser)
         response = self.client.get('/mcp/', HTTP_AUTHORIZATION='Token {}'.format(token.key))

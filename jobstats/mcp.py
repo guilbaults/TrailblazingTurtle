@@ -396,7 +396,8 @@ def _authenticate(request):
         token = Token.objects.select_related('user').get(key=key)
     except Token.DoesNotExist:
         return None
-    if is_expired(token):
+    if is_expired(token) or not token.user.is_active:
+        # A deactivated user has no API access, like on the REST API
         return None
     return token.user
 

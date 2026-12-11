@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 from django.test import Client, override_settings, TestCase
 from django.contrib.auth import get_user_model
 from django.conf import settings
@@ -93,3 +94,72 @@ class OAuth2JWTAuthTestCase(TestCase):
         self.assertEqual(user.last_name, 'User')
         self.assertTrue(user.is_staff)
         self.assertFalse(user.is_superuser)
+
+
+class ParseStartEndTestCase(CustomTestCase):
+    # The tests use the public lustre mdt graph endpoint, which is
+    # only decorated with parse_start_end. The Prometheus client is
+    # mocked, so the tests check the window and the step that the
+    # view hands to Prometheus.
+
+    @patch('pages.views.prom')
+    def test_clamps_explicit_start(self, mock_prom):
+        # A user supplied ?start can be any timestamp. The window
+        # handed to Prometheus must not span more than 30 days.
+        end = int(datetime.now().timestamp())
+        start = end - 60 * 86400
+        response = self.client.get('/filesystems/graph/lustre/fs1/mdt.json', {
+            'start': start, 'end': end})
+        self.assertEqual(response.status_code, 200)
+        args, kwargs = mock_prom.query_prometheus_multiple.call_args
+        self.assertLessEqual(
+            kwargs['end'] - args[1], timedelta(days=30))
+
+    @patch('pages.views.prom')
+    def test_clamps_explicit_delta(self, mock_prom):
+        # A user supplied ?delta is in seconds and is not bounded
+        # otherwise. The window must not span more than 30 days.
+        response = self.client.get('/filesystems/graph/lustre/fs1/mdt.json', {
+            'delta': 10 ** 10})
+        self.assertEqual(response.status_code, 200)
+        args, kwargs = mock_prom.query_prometheus_multiple.call_args
+        self.assertLessEqual(
+            kwargs['end'] - args[1], timedelta(days=30))
+
+    @patch('pages.views.prom')
+    def test_mdt_uses_request_step(self, mock_prom):
+        # The view must send the computed request.step instead of
+        # the query default, otherwise a long window would produce
+        # millions of samples.
+        response = self.client.get('/filesystems/graph/lustre/fs1/mdt.json', {
+            'delta': 10 ** 10})
+        self.assertEqual(response.status_code, 200)
+        args, kwargs = mock_prom.query_prometheus_multiple.call_args
+        # clamped 30 days window -> step = 30*86400/500
+        self.assertEqual(kwargs['step'], 5184)
+        self.assertLessEqual(kwargs['end'] - args[1], timedelta(days=30))
+
+    @patch('pages.views.prom')
+    def test_keeps_short_explicit_window(self, mock_prom):
+        # A user supplied window of 30 days or less is not modified.
+        end = int(datetime.now().timestamp())
+        start = end - 10 * 86400
+        response = self.client.get('/filesystems/graph/lustre/fs1/mdt.json', {
+            'start': start, 'end': end})
+        self.assertEqual(response.status_code, 200)
+        args, kwargs = mock_prom.query_prometheus_multiple.call_args
+        # 10 days window -> step = 10*86400/500
+        self.assertEqual(kwargs['step'], 1728)
+        self.assertEqual(kwargs['end'] - args[1], timedelta(days=10))
+
+    @patch('pages.views.prom')
+    def test_keeps_code_default_window(self, mock_prom):
+        # No user supplied parameters: the view default (1 day) must
+        # not be clamped, the same way the 90 day defaults of the
+        # account priority and quota graphs must stay unchanged.
+        response = self.client.get('/filesystems/graph/lustre/fs1/mdt.json')
+        self.assertEqual(response.status_code, 200)
+        args, kwargs = mock_prom.query_prometheus_multiple.call_args
+        # 1 day window: 86400/500 = 172 is below the exporter
+        # minimum (2 * sampling rate), so the step is the minimum
+        self.assertEqual(kwargs['step'], 180)

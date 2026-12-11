@@ -1862,6 +1862,8 @@ def graph_cache_rate(request, username, job_id, l_cache):
     return JsonResponse({'data': data, 'layout': layout, 'config': fixed_zoom_config()})
 
 
+@login_required
+@user_or_staff
 def graph_ipc(request, username, job_id):
     context = context_job_info(request, username, job_id)
     instances = instances_regex(context)

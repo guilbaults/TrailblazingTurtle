@@ -14,6 +14,11 @@ import userportal.petname as petname
 # How many points in the X axis of the graphs
 RESOLUTION = 500
 
+# Longest window a user may request with ?start, ?end or ?delta.
+# The code controlled default of a view (timedelta_start) is not
+# limited by this value.
+MAX_EXPLICIT_WINDOW = timedelta(days=30)
+
 PET = petname.petname('roh8evuLohRohgheesoh')
 
 
@@ -184,6 +189,7 @@ def parse_start_end(timedelta_start=timedelta(days=1), minimum=60):
     """
     def decorator_wrapper(view_func):
         def func_wrapper(request, *args, **kwargs):
+            explicit = any(param in request.GET for param in ['delta', 'start', 'end'])
             if 'delta' in request.GET:
                 delta = int(request.GET['delta'])
                 start = datetime.now() - timedelta(seconds=delta)
@@ -210,6 +216,10 @@ def parse_start_end(timedelta_start=timedelta(days=1), minimum=60):
                 start = datetime.now()
             if end > datetime.now():
                 end = datetime.now()
+            if explicit:
+                # A user supplied window must not be longer than
+                # MAX_EXPLICIT_WINDOW
+                start = max(start, end - MAX_EXPLICIT_WINDOW)
             request.start = start
             request.end = end
             request.step = get_step(start, end, minimum)

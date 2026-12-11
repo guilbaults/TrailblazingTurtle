@@ -6,13 +6,12 @@
 {% block content %}
 <h2>{% translate "API/MCP access" %}</h2>
 
-<p>{% translate "API tokens let external tools (such as a script or an MCP client) use the portal REST API and MCP endpoint without logging in. A token is shown only once when it is created and cannot be retrieved again afterwards." %}</p>
-
+<p>{% translate "API tokens let external tools (such as a script or an MCP client) use the portal REST API and MCP endpoint." %}</p>
+<p>{% blocktranslate with days=settings.TOKEN_EXPIRE_DAYS %}A token created from this page expires {{ days }} days after its creation. The key is not shown again and cannot be renewed.{% endblocktranslate %}</p>
 <div class="alert alert-info">
   <p class="mb-1">{% translate "MCP endpoint:" %} <code>{{ request.scheme }}://{{ request.get_host }}{{ settings.BASE_URL }}mcp/</code> ({% translate "POST, JSON-RPC 2.0" %})</p>
   <p class="mb-1">{% translate "REST API:" %} <code>{{ request.scheme }}://{{ request.get_host }}{{ settings.BASE_URL }}api/</code></p>
   <p class="mb-1">{% translate "Authenticate by sending the header:" %} <code>Authorization: Token &lt;token&gt;</code></p>
-  <p class="mb-1">{% blocktranslate with days=settings.TOKEN_EXPIRE_DAYS %}A token created from this page expires {{ days }} days after its creation. Tokens created elsewhere (for example by a staff member) do not expire. Create a new token before its expiration date: the old key is not shown again and cannot be renewed.{% endblocktranslate %}</p>
   <p class="mt-2 mb-1">{% translate "Example, to list your jobs as JSON:" %}</p>
   <pre class="mb-0"><code>curl -H "Authorization: Token &lt;token&gt;" {{ request.scheme }}://{{ request.get_host }}{{ settings.BASE_URL }}api/jobs/?format=json</code></pre>
 </div>

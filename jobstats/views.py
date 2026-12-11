@@ -349,8 +349,7 @@ def job_metrics(job):
         try:
             query_gpu_power = 'sum(slurm_job_power_gpu{{slurmjobid="{}", {}}})/(1000)'.format(job_id, prom.get_filter())
             stats_gpu_power = prom.query_prometheus(query_gpu_power, job.time_start_dt(), job.time_end_dt())
-            used_power = statistics.mean(stats_gpu_power[1]) - GPU_IDLE_POWER[job.gpu_type()]
-            context['gpu_power'] = used_power / GPU_FULL_POWER[job.gpu_type()] * 100
+            context['gpu_power'] = statistics.mean(stats_gpu_power[1])
         except ValueError:
             context['gpu_power'] = None
 

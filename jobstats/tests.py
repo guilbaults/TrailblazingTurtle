@@ -6,6 +6,7 @@ from django.conf import settings
 from django.utils import timezone
 from tests.tests import CustomTestCase
 from jobstats.models import JobScript
+from jobstats.views import GPU_IDLE_POWER
 from rest_framework.authtoken.models import Token
 from slurm.models import AssocTable, JobTable
 from tokens.models import TokenLabel
@@ -253,6 +254,10 @@ class McpTestCase(McpRequestMixin, JobstatsTestCase):
         self.assertEqual(data['job_id'], jobid)
         self.assertIn('metrics', data)
         self.assertIn('comments', data)
+        # gpu_power is the job average power in watts, above the GPU idle power
+        gpu_power = data['metrics'].get('gpu_power')
+        self.assertIsNotNone(gpu_power)
+        self.assertGreaterEqual(gpu_power, GPU_IDLE_POWER[data['gpu_type']])
 
     def test_job_details_forbidden(self):
         token = Token.objects.create(user=self.testuser)

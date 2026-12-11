@@ -349,7 +349,7 @@
     <tr>
       <td>{% translate "GPUs per node" %}</td>
       <td>{{gpu_count}}x {{job.gpu_type}}</td>
-      <td>{% translate "Cycles" %}: {{gpu_used | floatformat:-2 }}%, {% translate "Memory" %}: {{gpu_mem | floatformat:-2 }}%, {% translate "Power" %}: {{gpu_power | floatformat:-2 }}%</td>
+      <td>{% translate "Cycles" %}: {{gpu_used | floatformat:-2 }}%, {% translate "Memory" %}: {{gpu_mem | floatformat:-2 }}%, {% translate "Power" %}: {{gpu_power | floatformat:-1 }} W</td>
     </tr>
     {% endif %}
 

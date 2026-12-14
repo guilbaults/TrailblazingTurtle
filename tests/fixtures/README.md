@@ -105,9 +105,23 @@ python3 tests/fixtures/prometheus/generate_fixture.py
 (Prometheus 3.16 and later) reads this format. The file contains
 bare sample lines. Each line carries a timestamp in seconds. The
 file has no TYPE lines and no comments. It ends with a `# EOF` line.
+
+### The timestamps
+
+The fixture data is a historical snapshot. The tests that query
+with the default window query the data ending at the current time,
+so the snapshot ages out of the window and those tests fail.
+`tests/run-tests.sh` keeps the data current: it computes
+`FIXTURE_SHIFT` from the newest timestamp of `fixture.prom`,
+the `prometheus-prepare` service adds it to every sample, and the
+script adds the same value to the slurmdb job times, so the job
+window and the metric window stay aligned. A plain `docker compose
+up` imports the data unshifted. The tests then remain valid for
+7 days after the snapshot.
 After a regeneration, delete the `prom-data` volume to force a
-re-import. The `prometheus-prepare` service skips the import when
-blocks are already present:
+re-import, and remove the mariadb container so that the script
+reloads and re-shifts the job times. The `prometheus-prepare`
+service skips the import when blocks are already present:
 
 ```
 docker compose -f tests/fixtures/docker-compose.yml rm -f -s prometheus prometheus-prepare

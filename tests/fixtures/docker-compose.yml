@@ -38,6 +38,15 @@ services:
     volumes:
       - prom-data:/out
       - ./prometheus:/in:ro
+    # The fixture data is historical. FIXTURE_SHIFT (in seconds) moves
+    # the timestamps so that the newest sample is taken at the import
+    # time. tests/run-tests.sh computes the shift from the newest
+    # timestamp of fixture.prom and applies the same shift to the
+    # slurmdb job times, so the two stores stay aligned.
+    # Without the variable (a plain docker compose up), the data is
+    # imported unshifted.
+    environment:
+      FIXTURE_SHIFT: ${FIXTURE_SHIFT:-0}
     # The script lines fold into a single shell line.
     # If you switch this entrypoint to the string form, Docker splits
     # it on whitespace and breaks the double quotes.
@@ -49,7 +58,9 @@ services:
         echo TSDB blocks already present, skipping the import;
         exit 0;
         fi;
-        promtool tsdb --experimental create-blocks-from openmetrics /in/fixture.prom /out
+        awk -v s="$$FIXTURE_SHIFT" '/^#/{print; next} {$$NF = $$NF + s} 1' /in/fixture.prom
+        > /tmp/fixture-shifted.prom;
+        promtool tsdb --experimental create-blocks-from openmetrics /tmp/fixture-shifted.prom /out
         && chown -R 65534:65534 /out
 
   prometheus:

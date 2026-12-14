@@ -33,6 +33,18 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Shift the fixture data to the present. The fixture data is a
+# historical snapshot of a production job. The tests that query
+# with the default window query the data ending at the current
+# time, so the snapshot ages out of the window 7 days after it is
+# taken and those tests fail. The prometheus-prepare service shifts
+# the Prometheus timestamps by FIXTURE_SHIFT, and the slurmdb load
+# below shifts the job times by the same amount, so the job window
+# and the metric window stay aligned.
+FIXTURE_MAX_TS=$(awk '/^#/{next} $NF+0>m{m=$NF+0} END{print int(m)}' tests/fixtures/prometheus/fixture.prom)
+FIXTURE_SHIFT=$(( $(date +%s) - FIXTURE_MAX_TS ))
+export FIXTURE_SHIFT
+
 # Start the stack. The command runs safely a second time.
 if [ -n "${APP_IMAGE_PREBUILT:-}" ]; then
     # The CI workflow pre-built the image with this tag.
@@ -79,6 +91,16 @@ if ! $COMPOSE exec -T mariadb mysql -uroot -proot -N -e "SELECT 1 FROM informati
     "
     $COMPOSE exec -T mariadb mysql -uroot -proot slurmdbtest < tests/fixtures/slurmdb/schema.sql
     $COMPOSE exec -T mariadb mysql -uroot -proot slurmdbtest < tests/fixtures/slurmdb/data.sql
+    # Shift the job times by the same amount as the Prometheus
+    # timestamps. A running job (time_end 0) stays running.
+    $COMPOSE exec -T mariadb mysql -uroot -proot slurmdbtest -e "
+        UPDATE testcluster_job_table SET
+            time_submit = time_submit + $FIXTURE_SHIFT,
+            time_eligible = time_eligible + $FIXTURE_SHIFT,
+            time_start = time_start + $FIXTURE_SHIFT,
+            mod_time = mod_time + $FIXTURE_SHIFT,
+            time_end = CASE WHEN time_end > 0 THEN time_end + $FIXTURE_SHIFT ELSE time_end END;
+    "
 fi
 
 # The compose file sets CI_TESTS, the database host and the

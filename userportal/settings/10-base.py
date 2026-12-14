@@ -53,6 +53,7 @@ INSTALLED_APPS = [
     'rest_framework',
     'knox',
     'bootstrap_pagination',
+    'django_extensions',
 
     'tokens',
 ]

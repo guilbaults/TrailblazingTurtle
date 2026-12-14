@@ -13,6 +13,7 @@ Django==5.2.20
 django-bootstrap-pagination @ git+https://github.com/teejaydub/django-bootstrap-pagination@82ea7a213860a741890f324e025f6ec215f24a32
 django-crispy-forms==2.2
 django-debug-toolbar==4.4.6
+django-extensions==4.1
 django-ldapdb @ git+https://github.com/nikolaik/django-ldapdb@381e4f40032c96ea6ae6623a5a0339b3ea526ae5
 django-rest-knox==6.0.0
 django-settings-export==1.2.1

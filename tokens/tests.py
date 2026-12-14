@@ -1,7 +1,15 @@
+import io
 import re
+import shlex
+from contextlib import redirect_stdout
 from datetime import timedelta
+from pathlib import Path
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from knox.crypto import hash_token
+
 from tests.tests import CustomTestCase
 from tokens.models import AuthToken
 
@@ -162,3 +170,41 @@ class ApiTokensTestCase(CustomTestCase):
         response = self.admin_client.get('/admin/tokens/authtoken/')
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'my script')
+
+
+class DocumentedTokenCommandTestCase(CustomTestCase):
+    def test_documented_token_command_works(self):
+        # The token command documented in install.md creates a working
+        # token. The test extracts the command from the documentation,
+        # so a change of the token model breaks the documented command
+        # before it reaches the administrator
+        doc = Path(__file__).resolve().parents[1] / 'docs' / 'install.md'
+        blocks = re.findall(r'```\n(.*?)```', doc.read_text(), re.S)
+        command = [block for block in blocks if 'manage.py runscript' in block]
+        self.assertEqual(len(command), 1)
+        match = re.search(r'python manage\.py runscript (\S+) --script-args (.+)', command[0])
+        self.assertIsNotNone(match)
+        script_name = match.group(1)
+        script_args = shlex.split(match.group(2))
+        username_args = [arg for arg in script_args if arg.startswith('username=')]
+        self.assertEqual(len(username_args), 1)
+        username = username_args[0].split('=', 1)[1]
+        get_user_model().objects.create_superuser(username=username, password='password')
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            call_command('runscript', script_name, '--script-args', *script_args)
+        output = out.getvalue()
+
+        # The command prints the key once, the database stores its hash
+        keys = re.findall(r'[a-f0-9]{64}', output)
+        self.assertEqual(len(keys), 1)
+        token = AuthToken.objects.get(user__username=username)
+        self.assertTrue(keys[0].startswith(token.token_key))
+        self.assertEqual(hash_token(keys[0]), token.digest)
+        # A token created outside of the portal has no expiry date
+        self.assertIsNone(token.expiry)
+        # The printed key works on the API
+        response = self.client.get('/api/jobs/?format=datatables',
+                                   HTTP_AUTHORIZATION='Token {}'.format(keys[0]))
+        self.assertEqual(response.status_code, 200)

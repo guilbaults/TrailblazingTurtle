@@ -3,6 +3,8 @@ import json
 import os
 from datetime import timedelta
 from unittest import skipUnless
+from unittest.mock import patch
+from requests.exceptions import ConnectionError
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -358,6 +360,20 @@ class McpTestCase(McpRequestMixin, JobstatsTestCase):
         result = self.mcp_tool_call(self.client, token, 'job_details',
                                     {'username': settings.TESTS_ADMIN, 'job_id': '1'})
         self.assertTrue(result['isError'])
+
+    def test_tool_returns_error_when_prometheus_is_down(self):
+        # Prometheus down: the tool answers a structured error result,
+        # like the portal answers a 503, instead of failing the request
+        token = make_token(self.testuser)
+        username, jobid = settings.TESTS_JOBSTATS[0]
+        with patch('userportal.common.PrometheusConnect.custom_query',
+                   side_effect=ConnectionError('Connection refused')), \
+             patch('userportal.common.PrometheusConnect.custom_query_range',
+                   side_effect=ConnectionError('Connection refused')):
+            result = self.mcp_tool_call(self.client, token, 'job_details',
+                                        {'username': username, 'job_id': str(jobid)})
+        self.assertTrue(result['isError'])
+        self.assertIn('temporarily unavailable', result['content'][0]['text'])
 
     def test_job_timeseries(self):
         token = make_token(self.testuser)

@@ -39,8 +39,12 @@ The MCP endpoint speaks the MCP protocol with the Streamable HTTP transport (a s
 * **`job_timeseries`** — the time series of a metric of a job (the data of the graph of the job page): `cpu`, `mem`, `thread`, `lustre_mdt`, `lustre_ost`, `gpu_utilization`, `gpu_memory_utilization`, `gpu_memory`, `gpu_power`, `gpu_pcie`, `gpu_nvlink`, `ethernet_bdw`, `infiniband_bdw`, `disk_iops`, `disk_bdw`, `disk_used`, `mem_bdw`, `l2_rate`, `l3_rate`, `cpu_interconnect`, `ipc`, `power`.
 * **`user_summary`** — the current usage of a user on the cluster (CPU, memory and GPU usage of the last hour, running jobs).
 * **`user_timeseries`** — the time series of a metric of a user (the data of the graphs of the user page): `cpu`, `mem`, `lustre_mdt`, `lustre_ost`, `gpu_utilization`, `gpu_power`.
+* **`top_compute`** — the top users and accounts by allocated cores, with usage ratios and waste flags (the top compute page).
+* **`top_gpucompute`** — the top users and accounts by allocated GPUs, with GPU utilization and waste flags (the top GPU compute page).
+* **`top_largemem`** — the running jobs of the large partitions, with usage ratios and waste flags (the top large memory page).
+* **`top_lustre`** — the top users of a Lustre filesystem (argument `fs`): metadata IOPS and read/write bandwidth of the last 24 hours (the top Lustre page). This tool is only exposed when the Lustre exporter is installed (`lustre_exporter` is in `EXPORTER_INSTALLED`).
 
-A regular user can only query their own jobs and the jobs of the accounts they are member of. A staff user can query the jobs of any user.
+A regular user can only query their own jobs and the jobs of the accounts they are member of. A staff user can query the jobs of any user. The `top_*` tools are only available to a staff user.
 
 ### Client configuration
 

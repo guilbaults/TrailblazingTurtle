@@ -306,7 +306,8 @@ class McpTestCase(McpRequestMixin, JobstatsTestCase):
         self.assertEqual(response.status_code, 200)
         tools = response.json()['result']['tools']
         self.assertEqual([tool['name'] for tool in tools],
-                         ['list_jobs', 'job_details', 'job_timeseries', 'user_summary', 'user_timeseries'])
+                         ['list_jobs', 'job_details', 'job_timeseries', 'user_summary', 'user_timeseries',
+                          'top_compute', 'top_gpucompute', 'top_largemem', 'top_lustre'])
 
     def test_list_jobs(self):
         token = make_token(self.testuser)
@@ -392,6 +393,80 @@ class McpTestCase(McpRequestMixin, JobstatsTestCase):
         result = self.mcp_tool_call(self.client, token, 'user_timeseries',
                                     {'username': settings.TESTS_USER, 'metric': 'cpu'})
         self.assertFalse(result['isError'], result['content'][0]['text'])
+
+    def test_top_compute(self):
+        # The fixture Prometheus data is older than the instant query
+        # lookback window, so the top list is empty: the computation of
+        # a row is tested in top.tests
+        token = make_token(self.testadmin)
+        result = self.mcp_tool_call(self.client, token, 'top_compute')
+        self.assertFalse(result['isError'], result['content'][0]['text'])
+        data = json.loads(result['content'][0]['text'])
+        self.assertEqual(data['cpu_users'], [])
+
+    def test_top_compute_forbidden(self):
+        token = make_token(self.testuser)
+        result = self.mcp_tool_call(self.client, token, 'top_compute')
+        self.assertTrue(result['isError'])
+
+    def test_top_gpucompute(self):
+        token = make_token(self.testadmin)
+        result = self.mcp_tool_call(self.client, token, 'top_gpucompute')
+        self.assertFalse(result['isError'], result['content'][0]['text'])
+        data = json.loads(result['content'][0]['text'])
+        self.assertEqual(data['gpu_users'], [])
+
+    def test_top_gpucompute_forbidden(self):
+        token = make_token(self.testuser)
+        result = self.mcp_tool_call(self.client, token, 'top_gpucompute')
+        self.assertTrue(result['isError'])
+
+    def test_top_largemem(self):
+        # The fixture has no job on a large partition: the list is empty
+        token = make_token(self.testadmin)
+        result = self.mcp_tool_call(self.client, token, 'top_largemem')
+        self.assertFalse(result['isError'], result['content'][0]['text'])
+        data = json.loads(result['content'][0]['text'])
+        self.assertEqual(data['jobs'], [])
+
+    def test_top_largemem_forbidden(self):
+        token = make_token(self.testuser)
+        result = self.mcp_tool_call(self.client, token, 'top_largemem')
+        self.assertTrue(result['isError'])
+
+    def test_top_lustre(self):
+        token = make_token(self.testadmin)
+        result = self.mcp_tool_call(self.client, token, 'top_lustre',
+                                    {'fs': settings.LUSTRE_FS_NAMES[0]})
+        self.assertFalse(result['isError'], result['content'][0]['text'])
+        data = json.loads(result['content'][0]['text'])
+        self.assertEqual(data['fs'], settings.LUSTRE_FS_NAMES[0])
+        for key in ['mdt', 'ost']:
+            self.assertIn('data', data[key])
+            self.assertIn('layout', data[key])
+
+    def test_top_lustre_unknown_fs(self):
+        token = make_token(self.testadmin)
+        result = self.mcp_tool_call(self.client, token, 'top_lustre', {'fs': 'not-a-fs'})
+        self.assertTrue(result['isError'])
+
+    def test_top_lustre_forbidden(self):
+        token = make_token(self.testuser)
+        result = self.mcp_tool_call(self.client, token, 'top_lustre',
+                                    {'fs': settings.LUSTRE_FS_NAMES[0]})
+        self.assertTrue(result['isError'])
+
+    def test_top_lustre_hidden_without_lustre_exporter(self):
+        # The top_lustre tool is only exposed when the lustre exporter
+        # is installed
+        with self.settings(EXPORTER_INSTALLED=['slurm_exporter']):
+            token = make_token(self.testadmin)
+            response = self.mcp_post(self.client, token, 'tools/list')
+            tools = [tool['name'] for tool in response.json()['result']['tools']]
+            self.assertNotIn('top_lustre', tools)
+            result = self.mcp_tool_call(self.client, token, 'top_lustre',
+                                        {'fs': 'fs1'})
+            self.assertTrue(result['isError'])
 
     def test_token_on_rest_api(self):
         # The API token also authenticates the REST API

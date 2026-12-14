@@ -33,6 +33,7 @@ from slurm.models import AssocTable, JobTable
 from userportal.common import compute_allocations_by_user, uid_to_username, username_to_uid
 
 import jobstats.views as jobstats_views
+import top.views as top_views
 
 # A single request is limited so that it does not saturate the worker
 # threads and Prometheus
@@ -118,6 +119,11 @@ def _can_view(user, username):
 def _check_user(user, username):
     if not _can_view(user, username):
         raise ToolError('You can only see the jobs of your own account. Only a staff user can see the jobs of another user.')
+
+
+def _check_staff(user):
+    if not user.is_staff:
+        raise ToolError('Only a staff user can use this tool.')
 
 
 def tool_list_jobs(user, args):
@@ -318,6 +324,48 @@ def tool_user_timeseries(user, args):
     return json.loads(response.content)
 
 
+def tool_top_compute(user, args):
+    """Return the top users of the cluster by allocated cores"""
+    _check_staff(user)
+    return {'cpu_users': top_views.compute_stats()}
+
+
+def tool_top_gpucompute(user, args):
+    """Return the top users of the cluster by allocated GPUs"""
+    _check_staff(user)
+    return {'gpu_users': top_views.gpucompute_stats()}
+
+
+def tool_top_largemem(user, args):
+    """Return the running jobs of a large partition, with their usage"""
+    _check_staff(user)
+    return {'jobs': top_views.largemem_stats()}
+
+
+def tool_top_lustre(user, args):
+    """Return the top users of a Lustre filesystem"""
+    _check_staff(user)
+    if 'lustre_exporter' not in settings.EXPORTER_INSTALLED:
+        raise ToolError('The Lustre exporter is not installed on this cluster.')
+    fs = _string_arg(args, 'fs')
+    if not fs:
+        raise ToolError('fs is required')
+    if fs not in settings.LUSTRE_FS_NAMES:
+        raise ToolError('Unknown filesystem {}. The available filesystems are: {}.'.format(fs, ', '.join(settings.LUSTRE_FS_NAMES)))
+
+    request = _McpRequest(user, {})
+    # The graph views are wrapped by the staff decorator
+    response_mdt = top_views.graph_lustre_mdt(request, fs)
+    response_ost = top_views.graph_lustre_ost(request, fs)
+    if not isinstance(response_mdt, JsonResponse) or not isinstance(response_ost, JsonResponse):
+        raise ToolError('Access to the data of the filesystem {} is forbidden'.format(fs))
+    return {
+        'fs': fs,
+        'mdt': json.loads(response_mdt.content),
+        'ost': json.loads(response_ost.content),
+    }
+
+
 TOOLS = [
     types.Tool(
         name='list_jobs',
@@ -383,7 +431,52 @@ TOOLS = [
             'required': ['metric'],
         },
     ),
+    types.Tool(
+        name='top_compute',
+        description='Return the top users and accounts of the cluster by allocated cores, with the used cores and memory, the usage ratios and the waste flags (like the top compute page of the portal). Only a staff user can use this tool.',
+        inputSchema={
+            'type': 'object',
+            'properties': {},
+        },
+    ),
+    types.Tool(
+        name='top_gpucompute',
+        description='Return the top users and accounts of the cluster by allocated GPUs, with the GPU utilization, the used cores and memory, the usage ratios and the waste flags (like the top GPU compute page of the portal). Only a staff user can use this tool.',
+        inputSchema={
+            'type': 'object',
+            'properties': {},
+        },
+    ),
+    types.Tool(
+        name='top_largemem',
+        description='Return the running jobs of the large partitions, with the used cores and memory, the usage ratios and the waste flags (like the top large memory page of the portal). Only a staff user can use this tool.',
+        inputSchema={
+            'type': 'object',
+            'properties': {},
+        },
+    ),
 ]
+
+# The top_lustre tool is only exposed when the lustre exporter is installed
+TOP_LUSTRE_TOOL = types.Tool(
+    name='top_lustre',
+    description='Return the top users of a Lustre filesystem: the metadata IOPS and the read and write bandwidth of the last 24 hours (like the top Lustre page of the portal). Only a staff user can use this tool.',
+    inputSchema={
+        'type': 'object',
+        'properties': {
+            'fs': {'type': 'string', 'description': 'The name of the Lustre filesystem. One of: {}.'.format(', '.join(settings.LUSTRE_FS_NAMES))},
+        },
+        'required': ['fs'],
+    },
+)
+
+
+def _tools():
+    tools = list(TOOLS)
+    if 'lustre_exporter' in settings.EXPORTER_INSTALLED:
+        tools.append(TOP_LUSTRE_TOOL)
+    return tools
+
 
 TOOLS_BY_NAME = {
     'list_jobs': tool_list_jobs,
@@ -391,6 +484,10 @@ TOOLS_BY_NAME = {
     'job_timeseries': tool_job_timeseries,
     'user_summary': tool_user_summary,
     'user_timeseries': tool_user_timeseries,
+    'top_compute': tool_top_compute,
+    'top_gpucompute': tool_top_gpucompute,
+    'top_largemem': tool_top_largemem,
+    'top_lustre': tool_top_lustre,
 }
 
 GRAPHS = {
@@ -489,13 +586,13 @@ def _handle_payload(user, payload):
             protocolVersion=protocol_version,
             capabilities=types.ServerCapabilities(tools={}),
             serverInfo=types.Implementation(name='userportal', version='1.0.0'),
-            instructions='Tools to query the Slurm job statistics of the user portal: list the jobs of a user or of an account, get the statistics of a job, get the time series of a metric of a job, get the current usage of a user, and get the time series of a metric of a user.',
+            instructions='Tools to query the Slurm job statistics of the user portal: list the jobs of a user or of an account, get the statistics of a job, get the time series of a metric of a job, get the current usage of a user, and get the time series of a metric of a user. A staff user can also get the top usage of the cluster (cores, GPUs, large partitions and Lustre filesystems).',
         )
         return (200, _jsonrpc_body(rpc_id, result=result.model_dump(by_alias=True, exclude_none=True)))
 
     if method == 'tools/list':
         return (200, _jsonrpc_body(rpc_id, result={
-            'tools': [tool.model_dump(by_alias=True, exclude_none=True) for tool in TOOLS],
+            'tools': [tool.model_dump(by_alias=True, exclude_none=True) for tool in _tools()],
         }))
 
     if method == 'tools/call':

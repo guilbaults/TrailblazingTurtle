@@ -21,11 +21,13 @@ from django.db.models import ObjectDoesNotExist
 from django.http import Http404, HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 
-from tokens.models import Token
+from rest_framework import exceptions as drf_exceptions
 
 from mcp import types
 
-from tokens.auth import is_expired, touch_last_used
+from knox.auth import TokenAuthentication as KnoxTokenAuthentication
+
+from tokens.auth import touch_last_used
 
 from slurm.models import AssocTable, JobTable
 from userportal.common import compute_allocations_by_user, uid_to_username, username_to_uid
@@ -384,6 +386,12 @@ class _McpRequest:
         self.method = 'GET'
 
 
+# The token authentication of the REST API, reused here: the key is
+# matched against its hash, and the tokens that are expired or belong to
+# a deactivated user are rejected, like on the REST API
+_token_authentication = KnoxTokenAuthentication()
+
+
 def _authenticate(request):
     """Return the user of the request from the Authorization: Token header, or None"""
     auth_header = request.headers.get('Authorization', '')
@@ -393,14 +401,11 @@ def _authenticate(request):
     if not key:
         return None
     try:
-        token = Token.objects.select_related('user').get(key=key)
-    except Token.DoesNotExist:
-        return None
-    if is_expired(token) or not token.user.is_active:
-        # A deactivated user has no API access, like on the REST API
+        user, token = _token_authentication.authenticate_credentials(key.encode('utf-8'))
+    except drf_exceptions.AuthenticationFailed:
         return None
     touch_last_used(token)
-    return token.user
+    return user
 
 
 def _jsonrpc_body(rpc_id, result=None, error_code=None, error_message=None):

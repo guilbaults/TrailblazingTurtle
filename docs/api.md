@@ -12,7 +12,7 @@ Both interfaces authenticate with an API token.
 Every user can create and revoke API tokens from the **API/MCP access** page of the portal (top bar entry, `/secure/api-access/`).
 
 * A token is an opaque string. It is shown **only once**, right after it is created. Copy it immediately: the portal cannot show it again.
-* After creation, the token page only shows the label, the creation date and the last four characters of the token.
+* After creation, the token page only shows the label, the creation date, the last use and the expiration date.
 * A token gives access to the REST API and to the MCP endpoint with the same rights as the user: a regular user can only see their own jobs and the jobs of the accounts they are member of, a staff user can see the jobs of any user.
 * A token created from the portal page expires 30 days after its creation (configurable with the `TOKEN_EXPIRE_DAYS` setting). Tokens created elsewhere (for example from the Django admin) do not expire. Create a new token before its expiration date: the old key is not shown again and cannot be renewed.
 * To stop a client, revoke the token. The client loses access immediately.

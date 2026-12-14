@@ -1,10 +1,9 @@
+import re
 from datetime import timedelta
 
 from django.conf import settings
-from django.utils import timezone
 from tests.tests import CustomTestCase
-from tokens.models import Token
-from tokens.models import TokenInfo
+from tokens.models import AuthToken
 
 
 class ApiTokensTestCase(CustomTestCase):
@@ -25,107 +24,103 @@ class ApiTokensTestCase(CustomTestCase):
         # The full key is shown once, right after creation
         response = self.user_client.post('/secure/api-access/', {'action': 'create', 'label': 'my script'})
         self.assertEqual(response.status_code, 200)
-        token = Token.objects.get(user=self.testuser)
-        self.assertContains(response, token.key)
-        token_info = TokenInfo.objects.get(token=token)
-        self.assertEqual(token_info.label, 'my script')
-        self.assertTrue(token_info.portal_created)
+        token = AuthToken.objects.get(user=self.testuser)
+        # The key is a 64 character hexadecimal string, only shown in the
+        # input of the creation page. The database only stores its hash
+        full_key = re.search(rb'value="([a-f0-9]{64})"', response.content).group(1).decode()
+        self.assertTrue(full_key.startswith(token.token_key))
+        self.assertEqual(token.label, 'my script')
+        self.assertTrue(token.portal_created)
         # The token expires TOKEN_EXPIRE_DAYS after its creation
-        self.assertAlmostEqual((token_info.expires - token.created).total_seconds(),
+        self.assertAlmostEqual((token.expiry - token.created).total_seconds(),
                                settings.TOKEN_EXPIRE_DAYS * 86400, places=1)
 
-        # The list view only shows the last four characters
+        # The list view never shows the key
         response = self.user_client.get('/secure/api-access/')
         self.assertEqual(response.status_code, 200)
-        self.assertNotContains(response, token.key)
-        self.assertContains(response, token.key[-4:])
+        self.assertNotContains(response, full_key)
 
     def test_user_creates_token_with_long_label(self):
         # A label longer than 200 characters is truncated
         response = self.user_client.post('/secure/api-access/', {'action': 'create', 'label': 'a' * 300})
         self.assertEqual(response.status_code, 200)
-        token = Token.objects.get(user=self.testuser)
-        self.assertEqual(len(TokenInfo.objects.get(token=token).label), 200)
+        self.assertEqual(len(AuthToken.objects.get(user=self.testuser).label), 200)
 
     def test_user_creates_multiple_tokens(self):
         # A user can have several tokens, all of them working on the API
+        keys = []
         for label in ('my script', 'my mcp client'):
             response = self.user_client.post('/secure/api-access/', {'action': 'create', 'label': label})
             self.assertEqual(response.status_code, 200)
-        tokens = Token.objects.filter(user=self.testuser)
-        self.assertEqual(tokens.count(), 2)
-        for token in tokens:
+            keys.append(re.search(rb'value="([a-f0-9]{64})"', response.content).group(1).decode())
+        self.assertEqual(AuthToken.objects.filter(user=self.testuser).count(), 2)
+        for key in keys:
             response = self.client.get('/api/jobs/?format=datatables',
-                                       HTTP_AUTHORIZATION='Token {}'.format(token.key))
+                                       HTTP_AUTHORIZATION='Token {}'.format(key))
             self.assertEqual(response.status_code, 200)
 
     def test_token_works_on_api(self):
-        token = Token.objects.create(user=self.testuser)
+        token, key = AuthToken.objects.create(user=self.testuser)
         response = self.client.get('/api/jobs/?format=datatables',
-                                   HTTP_AUTHORIZATION='Token {}'.format(token.key))
+                                   HTTP_AUTHORIZATION='Token {}'.format(key))
         self.assertEqual(response.status_code, 200)
         self.assertJSONKeys(response, ['draw', 'recordsTotal', 'recordsFiltered', 'data'])
 
     def test_expired_portal_token_rejected(self):
         # A token that is created from the portal (it has a label with an
         # expiry date) stops working after that date
-        token = Token.objects.create(user=self.testuser)
-        TokenInfo.objects.create(token=token, label='my script', portal_created=True,
-                                 expires=timezone.now() - timedelta(days=1))
+        _, key = AuthToken.objects.create(user=self.testuser,
+                                          label='my script', portal_created=True,
+                                          expiry=timedelta(days=-1))
         response = self.client.get('/api/jobs/?format=datatables',
-                                   HTTP_AUTHORIZATION='Token {}'.format(token.key))
+                                   HTTP_AUTHORIZATION='Token {}'.format(key))
         self.assertEqual(response.status_code, 401)
 
     def test_unexpired_portal_token_valid(self):
         # A portal token whose expiry date is in the future still works
-        token = Token.objects.create(user=self.testuser)
-        TokenInfo.objects.create(token=token, label='my script', portal_created=True,
-                                 expires=timezone.now() + timedelta(days=1))
+        _, key = AuthToken.objects.create(user=self.testuser,
+                                          label='my script', portal_created=True,
+                                          expiry=timedelta(days=1))
         response = self.client.get('/api/jobs/?format=datatables',
-                                   HTTP_AUTHORIZATION='Token {}'.format(token.key))
+                                   HTTP_AUTHORIZATION='Token {}'.format(key))
         self.assertEqual(response.status_code, 200)
 
     def test_last_used_updated_on_api_use(self):
-        token = Token.objects.create(user=self.testuser)
+        token, key = AuthToken.objects.create(user=self.testuser)
         response = self.client.get('/api/jobs/?format=datatables',
-                                   HTTP_AUTHORIZATION='Token {}'.format(token.key))
+                                   HTTP_AUTHORIZATION='Token {}'.format(key))
         self.assertEqual(response.status_code, 200)
-        self.assertIsNotNone(TokenInfo.objects.get(token=token).last_used)
+        self.assertIsNotNone(AuthToken.objects.get(digest=token.digest).last_used)
 
     def test_unlabeled_token_does_not_expire(self):
         # A token that is created outside of the portal (for example
-        # from the Django admin, used by a jobscript) has no label:
+        # from the Django admin, used by a jobscript) has no expiry date:
         # it stays valid without limit
-        token = Token.objects.create(user=self.testuser)
-        Token.objects.filter(key=token.key).update(
-            created=timezone.now() - timedelta(days=settings.TOKEN_EXPIRE_DAYS + 1))
+        token, key = AuthToken.objects.create(user=self.testuser)
+        self.assertIsNone(token.expiry)
+        AuthToken.objects.filter(digest=token.digest).update(
+            created=token.created - timedelta(days=settings.TOKEN_EXPIRE_DAYS + 1))
         response = self.client.get('/api/jobs/?format=datatables',
-                                   HTTP_AUTHORIZATION='Token {}'.format(token.key))
+                                   HTTP_AUTHORIZATION='Token {}'.format(key))
         self.assertEqual(response.status_code, 200)
         self.assertJSONKeys(response, ['draw', 'recordsTotal', 'recordsFiltered', 'data'])
 
     def test_user_cannot_delete_other_token(self):
-        other_token = Token.objects.create(user=self.testadmin)
-        other_token_info = TokenInfo.objects.create(token=other_token, label='my script')
-        response = self.user_client.post('/secure/api-access/', {'action': 'delete', 'tokeninfo_id': other_token_info.id})
+        other_token, _ = AuthToken.objects.create(user=self.testadmin)
+        response = self.user_client.post('/secure/api-access/',
+                                         {'action': 'delete', 'token_digest': other_token.digest})
         self.assertEqual(response.status_code, 200)
-        self.assertTrue(Token.objects.filter(key=other_token.key).exists())
+        self.assertTrue(AuthToken.objects.filter(digest=other_token.digest).exists())
 
     def test_user_deletes_own_token(self):
-        token = Token.objects.create(user=self.testuser)
-        token_info = TokenInfo.objects.create(token=token, label='my script')
-        response = self.user_client.post('/secure/api-access/', {'action': 'delete', 'tokeninfo_id': token_info.id})
+        token, _ = AuthToken.objects.create(user=self.testuser)
+        response = self.user_client.post('/secure/api-access/',
+                                         {'action': 'delete', 'token_digest': token.digest})
         self.assertEqual(response.status_code, 200)
-        self.assertFalse(Token.objects.filter(key=token.key).exists())
-        self.assertFalse(TokenInfo.objects.filter(token=token).exists())
+        self.assertFalse(AuthToken.objects.filter(digest=token.digest).exists())
 
     def test_admin_sees_all_tokens(self):
-        token = Token.objects.create(user=self.testuser)
-        TokenInfo.objects.create(token=token, label='my script')
-        response = self.admin_client.get('/admin/tokens/token/')
+        AuthToken.objects.create(user=self.testuser, label='my script')
+        response = self.admin_client.get('/admin/tokens/authtoken/')
         self.assertEqual(response.status_code, 200)
-        # The key column is masked in the list display
-        # (the token key is the primary key of the model, so it is
-        # unavoidable in the URL of the change link)
-        self.assertContains(response, token.key[:8] + '…')
         self.assertContains(response, 'my script')

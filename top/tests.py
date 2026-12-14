@@ -73,6 +73,7 @@ class TopTestCase(CustomTestCase):
     def test_largemem_stats(self):
         # No job of the fixture is on a large partition
         self.assertEqual(top_views.largemem_stats(), [])
+
     def test_user_top(self):
         response = self.user_client.get('/secure/top/')
         self.assertEqual(response.status_code, 403)

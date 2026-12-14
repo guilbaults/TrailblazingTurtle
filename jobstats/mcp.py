@@ -291,6 +291,33 @@ def tool_user_summary(user, args):
     return summary
 
 
+def tool_user_timeseries(user, args):
+    """Return the time series of a metric of a user"""
+    username = _string_arg(args, 'username')
+    if username is None:
+        username = user.get_username().split('@')[0]
+    metric = _string_arg(args, 'metric')
+    if not metric:
+        raise ToolError('metric is required')
+    if metric not in USER_GRAPHS:
+        raise ToolError('Unknown metric {}. The available metrics are: {}.'.format(metric, ', '.join(sorted(USER_GRAPHS))))
+    _check_user(user, username)
+
+    get_params = {}
+    if args.get('start') is not None:
+        get_params['start'] = str(_int_arg(args, 'start'))
+    if args.get('end') is not None:
+        get_params['end'] = str(_int_arg(args, 'end'))
+
+    request = _McpRequest(user, get_params)
+    # The graph views are wrapped by the user_or_staff decorator,
+    # that reads the username from the keyword arguments
+    response = USER_GRAPHS[metric](request, username=username)
+    if not isinstance(response, JsonResponse):
+        raise ToolError('Access to the data of the user {} is forbidden'.format(username))
+    return json.loads(response.content)
+
+
 TOOLS = [
     types.Tool(
         name='list_jobs',
@@ -342,6 +369,20 @@ TOOLS = [
             },
         },
     ),
+    types.Tool(
+        name='user_timeseries',
+        description='Return the time series of a metric of a user on the cluster, as the data of the graphs of the user page of the portal.',
+        inputSchema={
+            'type': 'object',
+            'properties': {
+                'username': {'type': 'string', 'description': 'The username to query. The default is the user of the API token. Only a staff user can query another user.'},
+                'metric': {'type': 'string', 'description': 'The metric to return. One of: cpu, mem, lustre_mdt, lustre_ost, gpu_utilization, gpu_power.'},
+                'start': {'type': 'integer', 'description': 'The beginning of the window, as a UNIX timestamp. The default is 7 days ago.'},
+                'end': {'type': 'integer', 'description': 'The end of the window, as a UNIX timestamp. The default is now.'},
+            },
+            'required': ['metric'],
+        },
+    ),
 ]
 
 TOOLS_BY_NAME = {
@@ -349,6 +390,7 @@ TOOLS_BY_NAME = {
     'job_details': tool_job_details,
     'job_timeseries': tool_job_timeseries,
     'user_summary': tool_user_summary,
+    'user_timeseries': tool_user_timeseries,
 }
 
 GRAPHS = {
@@ -374,6 +416,15 @@ GRAPHS = {
     'cpu_interconnect': jobstats_views.graph_cpu_interconnect,
     'ipc': jobstats_views.graph_ipc,
     'power': jobstats_views.graph_power,
+}
+
+USER_GRAPHS = {
+    'cpu': jobstats_views.graph_cpu_user,
+    'mem': jobstats_views.graph_mem_user,
+    'lustre_mdt': jobstats_views.graph_lustre_mdt_user,
+    'lustre_ost': jobstats_views.graph_lustre_ost_user,
+    'gpu_utilization': jobstats_views.graph_gpu_utilization_user,
+    'gpu_power': jobstats_views.graph_gpu_power_user,
 }
 
 
@@ -438,7 +489,7 @@ def _handle_payload(user, payload):
             protocolVersion=protocol_version,
             capabilities=types.ServerCapabilities(tools={}),
             serverInfo=types.Implementation(name='userportal', version='1.0.0'),
-            instructions='Tools to query the Slurm job statistics of the user portal: list the jobs of a user or of an account, get the statistics of a job, get the time series of a metric of a job, and get the current usage of a user.',
+            instructions='Tools to query the Slurm job statistics of the user portal: list the jobs of a user or of an account, get the statistics of a job, get the time series of a metric of a job, get the current usage of a user, and get the time series of a metric of a user.',
         )
         return (200, _jsonrpc_body(rpc_id, result=result.model_dump(by_alias=True, exclude_none=True)))
 

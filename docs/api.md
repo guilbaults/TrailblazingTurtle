@@ -38,6 +38,7 @@ The MCP endpoint speaks the MCP protocol with the Streamable HTTP transport (a s
 * **`job_details`** — the statistics of a job: state, times, nodes, resources, CPU/memory/GPU usage, energy cost, applications, and the same list of comments (recommendations) as the job page of the portal.
 * **`job_timeseries`** — the time series of a metric of a job (the data of the graph of the job page): `cpu`, `mem`, `thread`, `lustre_mdt`, `lustre_ost`, `gpu_utilization`, `gpu_memory_utilization`, `gpu_memory`, `gpu_power`, `gpu_pcie`, `gpu_nvlink`, `ethernet_bdw`, `infiniband_bdw`, `disk_iops`, `disk_bdw`, `disk_used`, `mem_bdw`, `l2_rate`, `l3_rate`, `cpu_interconnect`, `ipc`, `power`.
 * **`user_summary`** — the current usage of a user on the cluster (CPU, memory and GPU usage of the last hour, running jobs).
+* **`user_timeseries`** — the time series of a metric of a user (the data of the graphs of the user page): `cpu`, `mem`, `lustre_mdt`, `lustre_ost`, `gpu_utilization`, `gpu_power`.
 
 A regular user can only query their own jobs and the jobs of the accounts they are member of. A staff user can query the jobs of any user.
 

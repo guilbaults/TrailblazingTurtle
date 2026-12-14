@@ -306,7 +306,7 @@ class McpTestCase(McpRequestMixin, JobstatsTestCase):
         self.assertEqual(response.status_code, 200)
         tools = response.json()['result']['tools']
         self.assertEqual([tool['name'] for tool in tools],
-                         ['list_jobs', 'job_details', 'job_timeseries', 'user_summary'])
+                         ['list_jobs', 'job_details', 'job_timeseries', 'user_summary', 'user_timeseries'])
 
     def test_list_jobs(self):
         token = make_token(self.testuser)
@@ -364,6 +364,34 @@ class McpTestCase(McpRequestMixin, JobstatsTestCase):
         self.assertFalse(result['isError'], result['content'][0]['text'])
         data = json.loads(result['content'][0]['text'])
         self.assertEqual(data['username'], settings.TESTS_USER)
+
+    def test_user_timeseries(self):
+        token = make_token(self.testuser)
+        for metric in ['cpu', 'mem', 'lustre_mdt', 'lustre_ost', 'gpu_utilization', 'gpu_power']:
+            result = self.mcp_tool_call(self.client, token, 'user_timeseries',
+                                        {'username': settings.TESTS_USER, 'metric': metric})
+            self.assertFalse(result['isError'], result['content'][0]['text'])
+            data = json.loads(result['content'][0]['text'])
+            self.assertIn('data', data)
+            self.assertIn('layout', data)
+
+    def test_user_timeseries_unknown_metric(self):
+        token = make_token(self.testuser)
+        result = self.mcp_tool_call(self.client, token, 'user_timeseries',
+                                    {'username': settings.TESTS_USER, 'metric': 'disk_iops'})
+        self.assertTrue(result['isError'])
+
+    def test_user_timeseries_other_user_forbidden(self):
+        token = make_token(self.testuser)
+        result = self.mcp_tool_call(self.client, token, 'user_timeseries',
+                                    {'username': settings.TESTS_ADMIN, 'metric': 'cpu'})
+        self.assertTrue(result['isError'])
+
+    def test_user_timeseries_staff(self):
+        token = make_token(self.testadmin)
+        result = self.mcp_tool_call(self.client, token, 'user_timeseries',
+                                    {'username': settings.TESTS_USER, 'metric': 'cpu'})
+        self.assertFalse(result['isError'], result['content'][0]['text'])
 
     def test_token_on_rest_api(self):
         # The API token also authenticates the REST API

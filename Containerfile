@@ -20,6 +20,9 @@ RUN patch /opt/userportal-env/lib/python3.12/site-packages/ldapdb/backends/ldap/
 # Temporarily remove db version check to support mariadb server on EL8 without appstream enabled
 RUN patch /opt/userportal-env/lib/python3.12/site-packages/django/db/backends/base/base.py < /opt/userportal/dbcheck.patch
 
+# Disable INSERT ... RETURNING (unsupported before MariaDB 10.5) so old MariaDB works
+RUN patch /opt/userportal-env/lib/python3.12/site-packages/django/db/backends/mysql/features.py < /opt/userportal/dbreturning.patch
+
 RUN /opt/userportal-env/bin/python manage.py collectstatic --noinput && /opt/userportal-env/bin/python manage.py compilemessages
 
 EXPOSE 8000

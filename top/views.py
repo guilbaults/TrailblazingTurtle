@@ -66,9 +66,8 @@ def stats_for_users(users=None):
     return (stats_cpu_asked, stats_cpu_used, stats_mem_asked, stats_mem_max)
 
 
-@login_required
-@staff
-def compute(request):
+def compute_stats():
+    """The top users by allocated cores, with their usage ratios"""
     context = {}
     stats_cpu_asked, stats_cpu_used, stats_mem_asked, stats_mem_max = stats_for_users(users=None)
 
@@ -122,12 +121,17 @@ def compute(request):
         except KeyError:
             pass
 
-    return render(request, 'top/compute.html', context)
+    return context['cpu_users']
 
 
 @login_required
 @staff
-def gpucompute(request):
+def compute(request):
+    return render(request, 'top/compute.html', {'cpu_users': compute_stats()})
+
+
+def gpucompute_stats():
+    """The top users by allocated GPUs, with their usage ratios"""
     context = {}
 
     query_gpu = 'topk(100, sum(slurm_job:allocated_gpu:count_user_account{{ {filter} }}) by (user, account))'.format(
@@ -213,12 +217,18 @@ def gpucompute(request):
             context['gpu_users'].append(stats)
         except KeyError:
             pass
-    return render(request, 'top/gpucompute.html', context)
+
+    return context['gpu_users']
 
 
 @login_required
 @staff
-def largemem(request):
+def gpucompute(request):
+    return render(request, 'top/gpucompute.html', {'gpu_users': gpucompute_stats()})
+
+
+def largemem_stats():
+    """The running jobs of a large partition, with their usage ratios"""
     context = {}
 
     hour_ago = int(time.time()) - (3600)
@@ -315,7 +325,13 @@ def largemem(request):
         if job['job_id'] in note_per_jobid:
             job['job_flag'] = True
 
-    return render(request, 'top/largemem.html', context)
+    return context['jobs']
+
+
+@login_required
+@staff
+def largemem(request):
+    return render(request, 'top/largemem.html', {'jobs': largemem_stats()})
 
 
 @login_required

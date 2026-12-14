@@ -82,6 +82,27 @@ body {
   box-shadow: inset -1px 0 0 rgba(0, 0, 0, .25);
 }
 
+/* Bootstrap 4 defaults .navbar-nav to a column of links (the mobile menu);
+   the top bar list must be a row, with space between the links */
+.navbar .navbar-nav {
+  flex-wrap: nowrap;
+}
+
+.navbar .navbar-nav .nav-link {
+  padding-left: 1rem;
+  padding-right: 1rem;
+}
+
+.navbar .navbar-nav .nav-item:last-child {
+  min-width: 0;
+}
+
+.navbar .navbar-nav .nav-item:last-child .nav-link {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .navbar .form-control {
   padding: .75rem 1rem;
   border-width: 0;

@@ -309,15 +309,20 @@ class JobTable(models.Model):
             return '{:.1f}m'.format(self.timelimit)
 
     def status(self):
+        # slurmdb can hold state codes outside the 0-11 list
         status = ['Pending', 'Running', 'Suspended', 'Complete', 'Cancelled',
                   'Failed', 'Timeout', 'Node failed', 'Preempted',
                   'Boot failed', 'End', 'OOM']
+        if self.state >= len(status):
+            return 'Unknown'
         return status[self.state]
 
     def status_badge(self):
         status = ['info', 'primary', 'warning', 'success', 'danger',
                   'danger', 'danger', 'danger', 'warning', 'danger',
                   'sucess', 'danger']
+        if self.state >= len(status):
+            return 'secondary'
         return '{}'.format(status[self.state])
 
     def gpu_count(self):

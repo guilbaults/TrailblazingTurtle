@@ -51,8 +51,11 @@ INSTALLED_APPS = [
 
     # system modules
     'rest_framework',
-    'rest_framework.authtoken',
+    'knox',
     'bootstrap_pagination',
+    'django_extensions',
+
+    'tokens',
 ]
 
 MIDDLEWARE = []
@@ -171,18 +174,31 @@ SETTINGS_EXPORT = [
     'OTHER_PORTALS',
     'BASE_URL',
     'DEMO',
+    'TOKEN_EXPIRE_DAYS',
 ]
 
 INTERNAL_IPS = [
     '127.0.0.1',
 ]
 
+# API tokens stop working after this many days
+TOKEN_EXPIRE_DAYS = 30
+
+# The API tokens are managed by django-rest-knox: the token model of the
+# tokens app adds the portal information (label, last use) to the knox
+# model, and a token without an expiry date does not expire (the ones
+# created from the Django admin)
+KNOX_TOKEN_MODEL = 'tokens.AuthToken'
+REST_KNOX = {
+    'TOKEN_TTL': None,
+}
+
 REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAdminUser',
     ],
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework.authentication.TokenAuthentication',
+        'tokens.auth.TokenAuthentication',
         'rest_framework.authentication.SessionAuthentication',
     ],
     'DEFAULT_RENDERER_CLASSES': (

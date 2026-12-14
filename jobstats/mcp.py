@@ -249,6 +249,17 @@ def tool_job_details(user, args):
     return details
 
 
+# The metrics that need the lustre exporter: the portal pages hide the
+# matching graphs when the exporter is not installed
+LUSTRE_METRICS = ['lustre_mdt', 'lustre_ost']
+
+
+def _available_metrics(graphs):
+    if 'lustre_exporter' in settings.EXPORTER_INSTALLED:
+        return list(graphs)
+    return [metric for metric in graphs if metric not in LUSTRE_METRICS]
+
+
 def tool_job_timeseries(user, args):
     """Return the time series of a metric of a job"""
     username = _string_arg(args, 'username')
@@ -256,8 +267,9 @@ def tool_job_timeseries(user, args):
     metric = _string_arg(args, 'metric')
     if not username or not job_id or not metric:
         raise ToolError('username, job_id and metric are all required')
-    if metric not in GRAPHS:
-        raise ToolError('Unknown metric {}. The available metrics are: {}.'.format(metric, ', '.join(sorted(GRAPHS))))
+    metrics = _available_metrics(GRAPHS)
+    if metric not in metrics:
+        raise ToolError('Unknown metric {}. The available metrics are: {}.'.format(metric, ', '.join(sorted(metrics))))
     _check_user(user, username)
 
     get_params = {}
@@ -305,8 +317,9 @@ def tool_user_timeseries(user, args):
     metric = _string_arg(args, 'metric')
     if not metric:
         raise ToolError('metric is required')
-    if metric not in USER_GRAPHS:
-        raise ToolError('Unknown metric {}. The available metrics are: {}.'.format(metric, ', '.join(sorted(USER_GRAPHS))))
+    metrics = _available_metrics(USER_GRAPHS)
+    if metric not in metrics:
+        raise ToolError('Unknown metric {}. The available metrics are: {}.'.format(metric, ', '.join(sorted(metrics))))
     _check_user(user, username)
 
     get_params = {}
@@ -472,7 +485,21 @@ TOP_LUSTRE_TOOL = types.Tool(
 
 
 def _tools():
-    tools = list(TOOLS)
+    tools = []
+    for tool in TOOLS:
+        if tool.name in ('job_timeseries', 'user_timeseries'):
+            # The list of metrics depends on the installed exporters:
+            # the lustre metrics are not advertised when the lustre
+            # exporter is not installed
+            graphs = GRAPHS if tool.name == 'job_timeseries' else USER_GRAPHS
+            schema = dict(tool.input_schema)
+            properties = dict(schema['properties'])
+            metric = dict(properties['metric'])
+            metric['description'] = 'The metric to return. One of: {}.'.format(', '.join(sorted(_available_metrics(graphs))))
+            properties['metric'] = metric
+            schema['properties'] = properties
+            tool = types.Tool(name=tool.name, description=tool.description, inputSchema=schema)
+        tools.append(tool)
     if 'lustre_exporter' in settings.EXPORTER_INSTALLED:
         tools.append(TOP_LUSTRE_TOOL)
     return tools

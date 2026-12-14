@@ -468,6 +468,50 @@ class McpTestCase(McpRequestMixin, JobstatsTestCase):
                                         {'fs': 'fs1'})
             self.assertTrue(result['isError'])
 
+    def test_job_timeseries_lustre_without_exporter(self):
+        # The lustre metrics are rejected, like on the portal page where
+        # the lustre graphs are hidden, when the lustre exporter is not
+        # installed
+        with self.settings(EXPORTER_INSTALLED=['slurm_exporter']):
+            token = make_token(self.testadmin)
+            username, jobid = settings.TESTS_JOBSTATS[0]
+            result = self.mcp_tool_call(self.client, token, 'job_timeseries',
+                                        {'username': username, 'job_id': str(jobid), 'metric': 'lustre_mdt'})
+            self.assertTrue(result['isError'])
+            # The other metrics are still available
+            result = self.mcp_tool_call(self.client, token, 'job_timeseries',
+                                        {'username': username, 'job_id': str(jobid), 'metric': 'cpu'})
+            self.assertFalse(result['isError'], result['content'][0]['text'])
+
+    def test_user_timeseries_lustre_without_exporter(self):
+        with self.settings(EXPORTER_INSTALLED=['slurm_exporter']):
+            token = make_token(self.testadmin)
+            result = self.mcp_tool_call(self.client, token, 'user_timeseries',
+                                        {'username': settings.TESTS_USER, 'metric': 'lustre_ost'})
+            self.assertTrue(result['isError'])
+            result = self.mcp_tool_call(self.client, token, 'user_timeseries',
+                                        {'username': settings.TESTS_USER, 'metric': 'cpu'})
+            self.assertFalse(result['isError'], result['content'][0]['text'])
+
+    def test_timeseries_metrics_without_lustre_exporter(self):
+        # The lustre metrics are not advertised in the tool descriptions
+        # when the lustre exporter is not installed
+        with self.settings(EXPORTER_INSTALLED=['slurm_exporter']):
+            token = make_token(self.testadmin)
+            response = self.mcp_post(self.client, token, 'tools/list')
+            tools = {tool['name']: tool for tool in response.json()['result']['tools']}
+            for name in ['job_timeseries', 'user_timeseries']:
+                description = tools[name]['inputSchema']['properties']['metric']['description']
+                self.assertNotIn('lustre', description)
+
+    def test_timeseries_metrics_with_lustre_exporter(self):
+        token = make_token(self.testadmin)
+        response = self.mcp_post(self.client, token, 'tools/list')
+        tools = {tool['name']: tool for tool in response.json()['result']['tools']}
+        for name in ['job_timeseries', 'user_timeseries']:
+            description = tools[name]['inputSchema']['properties']['metric']['description']
+            self.assertIn('lustre_mdt', description)
+
     def test_token_on_rest_api(self):
         # The API token also authenticates the REST API
         token = make_token(self.testuser)

@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from django.conf import settings
+from django.db.models import F
 from django.shortcuts import render
 from django.contrib.auth.decorators import login_required
 from django.utils.translation import gettext as _
@@ -35,7 +36,11 @@ def api_tokens(request):
             'last_used': token.last_used,
             'expires': token.expiry,
         }
-        for token in AuthToken.objects.filter(user=request.user).order_by('-created')
+        for token in AuthToken.objects.filter(user=request.user).order_by(
+            # The most recently used token comes first. A token that was
+            # never used has no last use date and comes last, the newest
+            # of those first
+            F('last_used').desc(nulls_last=True), '-created')
     ]
 
     context = {

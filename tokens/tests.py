@@ -59,6 +59,18 @@ class ApiTokensTestCase(CustomTestCase):
                                        HTTP_AUTHORIZATION='Token {}'.format(key))
             self.assertEqual(response.status_code, 200)
 
+    def test_token_list_sorted_by_last_used(self):
+        # The most recently used token comes first. A token that was
+        # never used comes last
+        _, used = AuthToken.objects.create(user=self.testuser, label='used token')
+        AuthToken.objects.create(user=self.testuser, label='unused token')
+        response = self.client.get('/api/jobs/?format=datatables',
+                                   HTTP_AUTHORIZATION='Token {}'.format(used))
+        self.assertEqual(response.status_code, 200)
+        response = self.user_client.get('/secure/api-access/')
+        content = response.content
+        self.assertLess(content.index(b'used token'), content.index(b'unused token'))
+
     def test_token_works_on_api(self):
         token, key = AuthToken.objects.create(user=self.testuser)
         response = self.client.get('/api/jobs/?format=datatables',

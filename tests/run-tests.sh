@@ -84,4 +84,4 @@ fi
 # The compose file sets CI_TESTS, the database host and the
 # Prometheus URL in the environment of the app service
 # The image runs Python from /opt/userportal-env
-$COMPOSE exec -T app /opt/userportal-env/bin/python manage.py test jobstats accountstats usersummary top notes slurm tests
+$COMPOSE exec -T app /opt/userportal-env/bin/python manage.py test jobstats accountstats usersummary top notes slurm tokens tests

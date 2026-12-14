@@ -5,6 +5,7 @@ nav:
   - 'Data collection': data.md
   - 'Development': development.md
   - 'Installation': install.md
+  - 'API and MCP': api.md
   - 'Modules':
     - 'Job Stats': jobstats.md
     - 'Top': top.md

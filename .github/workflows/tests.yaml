@@ -30,6 +30,9 @@ jobs:
       - name: flake8 Lint
         uses: py-actions/flake8@v2
         with:
+          # Pinned to the flake8 version of requirements.txt, so the
+          # lint result of a local run matches the result of CI
+          version: "7.1.0"
           max-line-length: "200"
           exclude: "userportal/settings/"
       - name: Check spelling

@@ -128,17 +128,23 @@ Download the metadata file from the IDP as metadata.xml
 Our Shibboleth IDP only seems to work with Redirect binding, so we manually remove the POST binding for SingleSignOnService.
 
 # API
-An API is available to modify resources in the database. This is used by the jobscript collector. A local superuser need to be created:
+An API is available to modify resources in the database. The jobscript collector uses this API.
+
+Create a local superuser:
 
 ```
 python manage.py createsuperuser
 ```
 
-The token can be created with:
+Create the API token for the superuser:
 
 ```
-manage.py drf_create_token
+python manage.py runscript create_api_token --script-args username=jobscript_collector label='jobscript collector'
 ```
+
+The value of `username` is the name of the superuser. The value of `label` is optional.
+
+The command prints the key once. Save the key now. The portal stores only a hash of the key. The portal never displays the key again.
 
 # Upgrades
 When SQL models are modified, the automated migration script needs to run once:

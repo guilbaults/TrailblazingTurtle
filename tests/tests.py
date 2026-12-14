@@ -1,9 +1,19 @@
+import json
 from datetime import datetime, timedelta
-from django.test import Client, override_settings, TestCase
+
+from django.test import Client, override_settings, RequestFactory, SimpleTestCase, TestCase
 from django.contrib.auth import get_user_model
 from django.conf import settings
 from django.urls import reverse
 from unittest.mock import patch, MagicMock
+from prometheus_api_client.exceptions import PrometheusApiClientException
+from requests.exceptions import ConnectionError
+from urllib3.util.retry import Retry
+
+from userportal.common import Prometheus
+from userportal.exceptions import PrometheusUnavailable
+from userportal.logging_filters import SkipHandledPrometheusUnavailable
+from userportal.middleware import PrometheusUnavailableMiddleware
 
 
 class CustomTestCase(TestCase):
@@ -26,6 +36,183 @@ class CustomTestCase(TestCase):
 
     def assertJSONKeys(self, response, keys):
         self.assertEqual(set(response.json().keys()), set(keys))
+
+
+class PrometheusFailureTestCase(SimpleTestCase):
+    @patch('userportal.common.PrometheusConnect')
+    def test_connection_failure_is_wrapped(self, prometheus_connect):
+        prometheus_connect.return_value.custom_query_range.side_effect = ConnectionError('Connection refused')
+        prometheus = Prometheus({'url': 'http://prometheus:9090', 'headers': {}})
+
+        with self.assertRaises(PrometheusUnavailable):
+            prometheus.query_prometheus_multiple('up', MagicMock(), MagicMock())
+
+        call_kwargs = prometheus_connect.call_args.kwargs
+        self.assertEqual(call_kwargs['url'], 'http://prometheus:9090')
+        self.assertEqual(call_kwargs['headers'], {})
+        self.assertEqual(call_kwargs['timeout'], 5)
+        self.assertIsInstance(call_kwargs['retry'], Retry)
+        self.assertEqual(call_kwargs['retry'].total, 0)
+
+    @patch('userportal.common.PrometheusConnect')
+    def test_server_error_is_wrapped(self, prometheus_connect):
+        prometheus_connect.return_value.custom_query.side_effect = PrometheusApiClientException(
+            "HTTP Status Code 503 (b'Service Unavailable')"
+        )
+        prometheus = Prometheus({'url': 'http://prometheus:9090', 'headers': {}})
+
+        with self.assertRaises(PrometheusUnavailable) as raised:
+            prometheus.query_last('up')
+
+        self.assertEqual(raised.exception.status_code, 503)
+        self.assertEqual(str(raised.exception), "Prometheus instant query failed")
+
+    @patch('userportal.common.PrometheusConnect')
+    def test_client_error_is_not_wrapped(self, prometheus_connect):
+        prometheus_connect.return_value.custom_query_range.side_effect = PrometheusApiClientException(
+            "HTTP Status Code 400 (b'Bad Request')"
+        )
+        prometheus = Prometheus({'url': 'http://prometheus:9090', 'headers': {}})
+
+        with self.assertRaises(PrometheusApiClientException):
+            prometheus.query_prometheus_multiple('invalid query', MagicMock(), MagicMock())
+
+    def test_json_request_gets_service_unavailable_response(self):
+        request = RequestFactory().get('/logins/graph/load/login1.json')
+        middleware = PrometheusUnavailableMiddleware(lambda request: None)
+
+        response = middleware.process_exception(
+            request,
+            PrometheusUnavailable('Prometheus range query failed'),
+        )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(json.loads(response.content), {'error': 'Metrics are temporarily unavailable'})
+        self.assertEqual(response['Retry-After'], '30')
+        self.assertTrue(request.prometheus_unavailable)
+
+    @patch('userportal.middleware._', return_value='Les métriques sont temporairement indisponibles')
+    def test_service_unavailable_response_is_translated(self, gettext):
+        request = RequestFactory().get('/logins/graph/load/login1.json')
+        middleware = PrometheusUnavailableMiddleware(lambda request: None)
+
+        response = middleware.process_exception(
+            request,
+            PrometheusUnavailable('Prometheus range query failed'),
+        )
+
+        self.assertEqual(
+            json.loads(response.content),
+            {'error': 'Les métriques sont temporairement indisponibles'},
+        )
+        gettext.assert_called_once_with('Metrics are temporarily unavailable')
+
+    def test_duplicate_django_request_log_is_filtered(self):
+        request = RequestFactory().get('/logins/graph/load/login1.json')
+        request.prometheus_unavailable = True
+        record = MagicMock(status_code=503, request=request)
+
+        self.assertFalse(SkipHandledPrometheusUnavailable().filter(record))
+
+    def test_html_request_gets_plain_text_response(self):
+        request = RequestFactory().get('/secure/jobstats/user01/')
+        middleware = PrometheusUnavailableMiddleware(lambda request: None)
+
+        response = middleware.process_exception(
+            request,
+            PrometheusUnavailable('Prometheus instant query failed'),
+        )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response['Content-Type'], 'text/plain')
+        self.assertEqual(response.content, b'Metrics are temporarily unavailable')
+        self.assertEqual(response['Retry-After'], '30')
+
+    def test_accept_json_header_gets_json_response(self):
+        request = RequestFactory().get('/secure/jobstats/user01/', HTTP_ACCEPT='application/json')
+        middleware = PrometheusUnavailableMiddleware(lambda request: None)
+
+        response = middleware.process_exception(
+            request,
+            PrometheusUnavailable('Prometheus instant query failed'),
+        )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response['Content-Type'].startswith('application/json'), True)
+        self.assertEqual(json.loads(response.content), {'error': 'Metrics are temporarily unavailable'})
+        self.assertEqual(response['Retry-After'], '30')
+
+    def test_other_exceptions_are_passed_through(self):
+        request = RequestFactory().get('/logins/graph/load/login1.json')
+        middleware = PrometheusUnavailableMiddleware(lambda request: None)
+
+        self.assertIsNone(middleware.process_exception(request, ValueError('boom')))
+        self.assertFalse(hasattr(request, 'prometheus_unavailable'))
+
+    def test_http_500_and_502_are_wrapped(self):
+        for status in (500, 502):
+            with self.subTest(status=status):
+                prometheus_connect = MagicMock()
+                prometheus_connect.custom_query.side_effect = PrometheusApiClientException(
+                    "HTTP Status Code {} (b'x')".format(status))
+                prometheus = Prometheus.__new__(Prometheus)
+                prometheus.prom = prometheus_connect
+
+                with self.assertRaises(PrometheusUnavailable) as raised:
+                    prometheus.query_last('up')
+
+                self.assertEqual(raised.exception.status_code, status)
+
+    def test_http_404_is_not_wrapped(self):
+        prometheus_connect = MagicMock()
+        prometheus_connect.custom_query.side_effect = PrometheusApiClientException(
+            "HTTP Status Code 404 (b'Not Found')")
+        prometheus = Prometheus.__new__(Prometheus)
+        prometheus.prom = prometheus_connect
+
+        with self.assertRaises(PrometheusApiClientException):
+            prometheus.query_last('up')
+
+    def test_warning_log_includes_cause_and_status(self):
+        request = RequestFactory().get('/logins/graph/load/login1.json')
+        exception = PrometheusUnavailable('Prometheus range query failed', status_code=503)
+        exception.__cause__ = PrometheusApiClientException("HTTP Status Code 503 (b'Service Unavailable')")
+        middleware = PrometheusUnavailableMiddleware(lambda request: None)
+
+        with self.assertLogs('userportal.middleware', level='WARNING') as logs:
+            middleware.process_exception(request, exception)
+
+        self.assertIn('/logins/graph/load/login1.json', logs.output[0])
+        self.assertIn('PrometheusApiClientException', logs.output[0])
+        self.assertIn('HTTP 503', logs.output[0])
+
+
+class PrometheusUnavailableViewTestCase(CustomTestCase):
+    # Real requests through the full stack while Prometheus is down:
+    # the view raises PrometheusUnavailable, the middleware installed
+    # in MIDDLEWARE turns it into a controlled 503.
+
+    def test_json_graph_endpoint_returns_503(self):
+        with patch('userportal.common.PrometheusConnect.custom_query',
+                   side_effect=ConnectionError('Connection refused')), \
+             patch('userportal.common.PrometheusConnect.custom_query_range',
+                   side_effect=ConnectionError('Connection refused')):
+            response = self.client.get('/filesystems/graph/lustre/fs1/mdt.json')
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {'error': 'Metrics are temporarily unavailable'})
+        self.assertEqual(response['Retry-After'], '30')
+
+    def test_html_page_returns_503_plain_text(self):
+        with patch('userportal.common.PrometheusConnect.custom_query',
+                   side_effect=ConnectionError('Connection refused')), \
+             patch('userportal.common.PrometheusConnect.custom_query_range',
+                   side_effect=ConnectionError('Connection refused')):
+            response = self.user_client.get('/secure/jobstats/{}/'.format(settings.TESTS_USER))
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response['Content-Type'], 'text/plain')
+        self.assertEqual(response['Retry-After'], '30')
 
 
 class OAuth2JWTAuthTestCase(TestCase):

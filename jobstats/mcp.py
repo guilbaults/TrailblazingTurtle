@@ -31,6 +31,7 @@ from tokens.auth import touch_last_used
 
 from slurm.models import AssocTable, JobTable
 from userportal.common import compute_allocations_by_user, uid_to_username, username_to_uid
+from userportal.exceptions import PrometheusUnavailable
 
 import jobstats.views as jobstats_views
 import top.views as top_views
@@ -653,6 +654,14 @@ def _handle_payload(user, payload):
         except (ObjectDoesNotExist, ValueError) as e:
             return (200, _jsonrpc_body(rpc_id, result=types.CallToolResult(
                 content=[types.TextContent(type='text', text=str(e) or 'Invalid argument')],
+                isError=True,
+            ).model_dump(by_alias=True, exclude_none=True)))
+        except PrometheusUnavailable:
+            # A transport level 503 (the middleware) would hide the
+            # message from the client, so answer a tool error instead
+            return (200, _jsonrpc_body(rpc_id, result=types.CallToolResult(
+                content=[types.TextContent(type='text',
+                                           text='Metrics are temporarily unavailable. Try again in about 30 seconds.')],
                 isError=True,
             ).model_dump(by_alias=True, exclude_none=True)))
         return (200, _jsonrpc_body(rpc_id, result=types.CallToolResult(

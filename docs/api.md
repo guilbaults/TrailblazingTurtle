@@ -46,7 +46,7 @@ The `lustre_mdt` and `lustre_ost` metrics of `job_timeseries` and `user_timeseri
 * **`top_largemem`** — the running jobs of the large partitions, with usage ratios and waste flags (the top large memory page).
 * **`top_lustre`** — the top users of a Lustre filesystem (argument `fs`): metadata IOPS and read/write bandwidth of the last 24 hours (the top Lustre page). This tool is only exposed when the Lustre exporter is installed (`lustre_exporter` is in `EXPORTER_INSTALLED`).
 
-A regular user can only query their own jobs and the jobs of the accounts they are member of. A staff user can query the jobs of any user. The `top_*` tools are only available to a staff user.
+A regular user can only query their own jobs and the jobs of the accounts they are member of. A staff user can query the jobs of any user. The `top_*` tools are only available to a staff user, and they are only listed to a staff user (in the `tools/list` method and on the API/MCP access page of the portal).
 
 ### Client configuration
 

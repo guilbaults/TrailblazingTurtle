@@ -23,6 +23,13 @@
 </div>
 {% endif %}
 
+<h4>{% translate "MCP tools" %}</h4>
+<ul>
+  {% for tool in mcp_tools %}
+    <li><code>{{ tool.name }}</code> — {{ tool.description }}</li>
+  {% endfor %}
+</ul>
+
 <form method="post" class="form-inline mb-4">{% csrf_token %}
   <input type="hidden" name="action" value="create">
   <input type="text" class="form-control mr-2" name="label" placeholder="{% translate 'Label (optional)' %}" maxlength="200">

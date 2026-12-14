@@ -20,6 +20,32 @@ class ApiTokensTestCase(CustomTestCase):
         self.assertContains(response, settings.BASE_URL + 'mcp/')
         self.assertContains(response, settings.BASE_URL + 'api/')
 
+    def test_page_lists_mcp_tools(self):
+        # The page lists the MCP tools, like the tools/list method of
+        # the MCP endpoint
+        response = self.user_client.get('/secure/api-access/')
+        self.assertEqual(response.status_code, 200)
+        for name in ['list_jobs', 'job_details', 'job_timeseries', 'user_summary', 'user_timeseries']:
+            self.assertContains(response, name)
+
+    def test_page_lists_staff_tools_only_to_staff(self):
+        # The staff tools are not listed for a regular user
+        response = self.user_client.get('/secure/api-access/')
+        self.assertEqual(response.status_code, 200)
+        for name in ['top_compute', 'top_gpucompute', 'top_largemem', 'top_lustre']:
+            self.assertNotContains(response, name)
+        # A staff user sees the staff tools
+        response = self.admin_client.get('/secure/api-access/')
+        self.assertEqual(response.status_code, 200)
+        for name in ['top_compute', 'top_gpucompute', 'top_largemem', 'top_lustre']:
+            self.assertContains(response, name)
+        # The top_lustre tool is not listed when the lustre exporter is
+        # not installed
+        with self.settings(EXPORTER_INSTALLED=['slurm_exporter']):
+            response = self.admin_client.get('/secure/api-access/')
+            self.assertEqual(response.status_code, 200)
+            self.assertNotContains(response, 'top_lustre')
+
     def test_user_creates_token(self):
         # The full key is shown once, right after creation
         response = self.user_client.post('/secure/api-access/', {'action': 'create', 'label': 'my script'})

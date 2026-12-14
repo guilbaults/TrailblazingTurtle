@@ -301,13 +301,23 @@ class McpTestCase(McpRequestMixin, JobstatsTestCase):
         self.assertEqual(response.json()['error']['code'], -32601)
 
     def test_tools_list(self):
-        token = make_token(self.testuser)
+        # A staff user sees all the tools, the staff tools included
+        token = make_token(self.testadmin)
         response = self.mcp_post(self.client, token, 'tools/list')
         self.assertEqual(response.status_code, 200)
         tools = response.json()['result']['tools']
         self.assertEqual([tool['name'] for tool in tools],
                          ['list_jobs', 'job_details', 'job_timeseries', 'user_summary', 'user_timeseries',
                           'top_compute', 'top_gpucompute', 'top_largemem', 'top_lustre'])
+
+    def test_tools_list_staff_tools_hidden(self):
+        # The staff tools are not listed for a regular user
+        token = make_token(self.testuser)
+        response = self.mcp_post(self.client, token, 'tools/list')
+        self.assertEqual(response.status_code, 200)
+        tools = [tool['name'] for tool in response.json()['result']['tools']]
+        self.assertEqual(tools,
+                         ['list_jobs', 'job_details', 'job_timeseries', 'user_summary', 'user_timeseries'])
 
     def test_list_jobs(self):
         token = make_token(self.testuser)

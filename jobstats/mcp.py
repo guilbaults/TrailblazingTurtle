@@ -484,7 +484,12 @@ TOP_LUSTRE_TOOL = types.Tool(
 )
 
 
-def _tools():
+# The tools that are only available to a staff user: they are not
+# listed to a regular user
+STAFF_TOOLS = ['top_compute', 'top_gpucompute', 'top_largemem']
+
+
+def _tools(user):
     tools = []
     for tool in TOOLS:
         if tool.name in ('job_timeseries', 'user_timeseries'):
@@ -499,8 +504,10 @@ def _tools():
             properties['metric'] = metric
             schema['properties'] = properties
             tool = types.Tool(name=tool.name, description=tool.description, inputSchema=schema)
+        if tool.name in STAFF_TOOLS and not user.is_staff:
+            continue
         tools.append(tool)
-    if 'lustre_exporter' in settings.EXPORTER_INSTALLED:
+    if user.is_staff and 'lustre_exporter' in settings.EXPORTER_INSTALLED:
         tools.append(TOP_LUSTRE_TOOL)
     return tools
 
@@ -619,7 +626,7 @@ def _handle_payload(user, payload):
 
     if method == 'tools/list':
         return (200, _jsonrpc_body(rpc_id, result={
-            'tools': [tool.model_dump(by_alias=True, exclude_none=True) for tool in _tools()],
+            'tools': [tool.model_dump(by_alias=True, exclude_none=True) for tool in _tools(user)],
         }))
 
     if method == 'tools/call':

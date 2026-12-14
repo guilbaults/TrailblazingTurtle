@@ -6,6 +6,7 @@ from django.shortcuts import render
 from django.contrib.auth.decorators import login_required
 from django.utils.translation import gettext as _
 from tokens.models import AuthToken
+import jobstats.mcp as jobstats_mcp
 
 
 @login_required
@@ -46,5 +47,10 @@ def api_tokens(request):
     context = {
         'tokens': tokens,
         'new_token_key': new_token_key,
+        # The same list of tools as the tools/list method of the MCP
+        # endpoint, that depends on the installed exporters and on the
+        # user (the staff tools are only listed to a staff user)
+        'mcp_tools': [{'name': tool.name, 'description': tool.description}
+                      for tool in jobstats_mcp._tools(request.user)],
     }
     return render(request, 'tokens/tokens.html', context)

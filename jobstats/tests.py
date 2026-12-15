@@ -494,6 +494,23 @@ class McpTestCase(McpRequestMixin, JobstatsTestCase):
                                         {'fs': 'fs1'})
             self.assertTrue(result['isError'])
 
+    def test_top_lustre_absent_without_lustre(self):
+        # On a cluster without Lustre, LUSTRE_FS_NAMES is not iterable.
+        # The endpoint must not touch it when the lustre exporter is not
+        # installed: listing the tools and calling top_lustre must not fail.
+        with self.settings(EXPORTER_INSTALLED=['slurm_exporter'], LUSTRE_FS_NAMES=None):
+            token = make_token(self.testadmin)
+            response = self.mcp_post(self.client, token, 'tools/list')
+            self.assertEqual(response.status_code, 200)
+            tools = {tool['name']: tool for tool in response.json()['result']['tools']}
+            self.assertNotIn('top_lustre', tools)
+            for name in ['job_timeseries', 'user_timeseries']:
+                description = tools[name]['inputSchema']['properties']['metric']['description']
+                self.assertNotIn('lustre', description)
+            result = self.mcp_tool_call(self.client, token, 'top_lustre', {'fs': 'fs1'})
+            self.assertTrue(result['isError'])
+            self.assertIn('The Lustre exporter is not installed', result['content'][0]['text'])
+
     def test_job_timeseries_lustre_without_exporter(self):
         # The lustre metrics are rejected, like on the portal page where
         # the lustre graphs are hidden, when the lustre exporter is not

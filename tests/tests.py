@@ -350,3 +350,102 @@ class ParseStartEndTestCase(CustomTestCase):
         # 1 day window: 86400/500 = 172 is below the exporter
         # minimum (2 * sampling rate), so the step is the minimum
         self.assertEqual(kwargs['step'], 180)
+
+
+class SchedulerOnlineCpuTestCase(SimpleTestCase):
+    def _mock_prom_cpu(self, mock_prom, online_series=None):
+        ts = [datetime(2026, 12, 15, 12, 0, 0), datetime(2026, 12, 15, 12, 1, 0)]
+        mock_prom.get_filter.return_value = "cluster='testcluster'"
+        mock_prom.query_prometheus.side_effect = [
+            (ts, [10.0, 12.0]),   # Used
+            (ts, [16.0, 16.0]),   # Allocated
+            (ts, [128.0, 128.0]),  # Usable
+            (ts, [128.0, 128.0]),  # Total
+        ]
+        if online_series is None:
+            online_series = [{'metric': {}, 'x': ts, 'y': [32.0, 32.0]}]
+        mock_prom.query_prometheus_multiple.return_value = online_series
+
+    @override_settings(
+        EXPORTER_INSTALLED=['slurm_exporter', 'node_exporter'],
+        PROM_NODE_HOSTNAME_LABEL='instance',
+        HOSTNAME_DOMAIN='',
+    )
+    @patch('pages.views.prom')
+    def test_cpu_graph_includes_online_series(self, mock_prom):
+        self._mock_prom_cpu(mock_prom)
+        response = self.client.get('/scheduler/graph/allocated_cpu.json?delta=3600')
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        names = [series['name'] for series in payload['data']]
+        self.assertEqual(names, ['Used', 'Allocated', 'Usable', 'Online', 'Total'])
+        online = payload['data'][3]
+        self.assertEqual(online['y'], [32.0, 32.0])
+
+        query = mock_prom.query_prometheus_multiple.call_args[0][0]
+        self.assertIn('node_cpu_seconds_total{mode="idle", cluster=\'testcluster\'}', query)
+        self.assertIn('slurm_node_state_info{state!~".*~", cluster=\'testcluster\'}', query)
+        self.assertIn('"^([^.:]+).*"', query)
+        self.assertIn('or (count(slurm_node_state_info{ cluster=\'testcluster\' }) * 0)', query)
+
+    @override_settings(
+        EXPORTER_INSTALLED=['slurm_exporter', 'node_exporter'],
+        PROM_NODE_HOSTNAME_LABEL='instance',
+        HOSTNAME_DOMAIN='.int.archimedes.c3.ca',
+    )
+    @patch('pages.views.prom')
+    def test_cpu_graph_online_escapes_hostname_domain(self, mock_prom):
+        self._mock_prom_cpu(mock_prom)
+        response = self.client.get('/scheduler/graph/allocated_cpu.json?delta=3600')
+        self.assertEqual(response.status_code, 200)
+        query = mock_prom.query_prometheus_multiple.call_args[0][0]
+        self.assertIn(r'"^([^:]+?)(?:\\.int\\.archimedes\\.c3\\.ca)?(?::.*)?$"', query)
+
+    @override_settings(
+        EXPORTER_INSTALLED=['slurm_exporter', 'node_exporter'],
+        PROM_NODE_HOSTNAME_LABEL='instance',
+        HOSTNAME_DOMAIN='',
+    )
+    @patch('pages.views.prom')
+    def test_cpu_graph_omits_online_when_empty(self, mock_prom):
+        self._mock_prom_cpu(mock_prom, online_series=[])
+        response = self.client.get('/scheduler/graph/allocated_cpu.json?delta=3600')
+        self.assertEqual(response.status_code, 200)
+        names = [series['name'] for series in response.json()['data']]
+        self.assertEqual(names, ['Used', 'Allocated', 'Usable', 'Total'])
+
+    @override_settings(
+        EXPORTER_INSTALLED=['slurm_exporter'],
+        PROM_NODE_HOSTNAME_LABEL='instance',
+        HOSTNAME_DOMAIN='',
+    )
+    @patch('pages.views.prom')
+    def test_cpu_graph_skips_online_without_node_exporter(self, mock_prom):
+        self._mock_prom_cpu(mock_prom)
+        response = self.client.get('/scheduler/graph/allocated_cpu.json?delta=3600')
+        self.assertEqual(response.status_code, 200)
+        mock_prom.query_prometheus_multiple.assert_not_called()
+        names = [series['name'] for series in response.json()['data']]
+        self.assertEqual(names, ['Used', 'Allocated', 'Usable', 'Total'])
+
+    @override_settings(
+        EXPORTER_INSTALLED=['slurm_exporter', 'node_exporter'],
+        PROM_NODE_HOSTNAME_LABEL='instance',
+        HOSTNAME_DOMAIN='',
+    )
+    @patch('pages.views.prom')
+    def test_gpu_graph_does_not_query_online(self, mock_prom):
+        ts = [datetime(2026, 12, 15, 12, 0, 0), datetime(2026, 12, 15, 12, 1, 0)]
+        mock_prom.get_filter.return_value = "cluster='testcluster'"
+        mock_prom.query_prometheus.side_effect = [
+            (ts, [1.0, 2.0]),  # Used
+            (ts, [2.0, 2.0]),  # Allocated
+            (ts, [8.0, 8.0]),  # Usable
+            (ts, [2.0, 2.0]),  # Active GPUs
+            (ts, [8.0, 8.0]),  # Total
+        ]
+        response = self.client.get('/scheduler/graph/allocated_gpu.json?delta=3600')
+        self.assertEqual(response.status_code, 200)
+        mock_prom.query_prometheus_multiple.assert_not_called()
+        names = [series['name'] for series in response.json()['data']]
+        self.assertEqual(names, ['Used', 'Allocated', 'Usable', 'Active GPUs', 'Total'])

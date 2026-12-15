@@ -442,6 +442,44 @@ def graph_scheduler_cpu_gpu(request, res_type='cpu'):
         'name': _('Usable'),
     })
 
+    yaxis_max = None
+
+    if res_type == 'cpu' and 'node_exporter' in settings.EXPORTER_INSTALLED:
+        if settings.HOSTNAME_DOMAIN:
+            domain_re = re.escape(settings.HOSTNAME_DOMAIN).replace('\\', '\\\\')
+            node_regex = '^([^:]+?)(?:{domain})?(?::.*)?$'.format(domain=domain_re)
+        else:
+            node_regex = '^([^.:]+).*'
+        query_online = (
+            'sum('
+            'max by (node) ('
+            'label_replace('
+            'count by ({hostname_label}) (node_cpu_seconds_total{{mode="idle", {filter}}}), '
+            '"node", "$1", "{hostname_label}", "{node_regex}"'
+            ')'
+            ') '
+            'and on(node) '
+            'max by (node) (slurm_node_state_info{{state!~".*~", {filter}}})'
+            ') or (count(slurm_node_state_info{{ {filter} }}) * 0)'
+        ).format(
+            hostname_label=settings.PROM_NODE_HOSTNAME_LABEL,
+            node_regex=node_regex,
+            filter=prom.get_filter(),
+        )
+        stats_online = prom.query_prometheus_multiple(
+            query_online,
+            request.start,
+            end=request.end,
+            step=request.step)
+        if len(stats_online) > 0 and len(stats_online[0]['y']) > 0:
+            data.append({
+                'x': list(map(lambda x: x.strftime('%Y-%m-%d %H:%M:%S'), stats_online[0]['x'])),
+                'y': stats_online[0]['y'],
+                'type': 'scatter',
+                'name': _('Online'),
+            })
+            yaxis_max = max(stats_online[0]['y'])
+
     if res_type == 'gpu':
         query_non_idle = 'sum(slurm_job:non_idle_gpu:sum_user_account{{ {filter} }})'.format(
             filter=prom.get_filter(),
@@ -474,9 +512,12 @@ def graph_scheduler_cpu_gpu(request, res_type='cpu'):
         'name': _('Total'),
     })
 
+    total_max = max(stats_total[1])
+    yaxis_max = max(total_max, yaxis_max) if yaxis_max is not None else total_max
+
     layout = {
         'yaxis': {
-            'range': [0, max(stats_total[1])],
+            'range': [0, yaxis_max],
         },
         'showlegend': True,
         'margin': {

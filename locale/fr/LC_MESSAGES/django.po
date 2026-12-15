@@ -1224,6 +1224,10 @@ msgstr "Par environnement logiciel"
 msgid "Usable"
 msgstr "Utilisable"
 
+#: pages/views.py:479
+msgid "Online"
+msgstr "En ligne"
+
 #: pages/views.py:405
 msgid "Active GPUs"
 msgstr "GPUs actifs"

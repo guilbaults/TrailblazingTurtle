@@ -471,20 +471,6 @@ TOOLS = [
     ),
 ]
 
-# The top_lustre tool is only exposed when the lustre exporter is installed
-TOP_LUSTRE_TOOL = types.Tool(
-    name='top_lustre',
-    description='Return the top users of a Lustre filesystem: the metadata IOPS and the read and write bandwidth of the last 24 hours (like the top Lustre page of the portal). Only a staff user can use this tool.',
-    inputSchema={
-        'type': 'object',
-        'properties': {
-            'fs': {'type': 'string', 'description': 'The name of the Lustre filesystem. One of: {}.'.format(', '.join(settings.LUSTRE_FS_NAMES))},
-        },
-        'required': ['fs'],
-    },
-)
-
-
 # The tools that are only available to a staff user: they are not
 # listed to a regular user
 STAFF_TOOLS = ['top_compute', 'top_gpucompute', 'top_largemem']
@@ -509,6 +495,20 @@ def _tools(user):
             continue
         tools.append(tool)
     if user.is_staff and 'lustre_exporter' in settings.EXPORTER_INSTALLED:
+        # The top_lustre tool is only exposed when the lustre exporter is
+        # installed. It is built here, at import time, only when the exporter is
+        # installed: LUSTRE_FS_NAMES is not set on a cluster without Lustre.
+        TOP_LUSTRE_TOOL = types.Tool(
+            name='top_lustre',
+            description='Return the top users of a Lustre filesystem: the metadata IOPS and the read and write bandwidth of the last 24 hours (like the top Lustre page of the portal). Only a staff user can use this tool.',
+            inputSchema={
+                'type': 'object',
+                'properties': {
+                    'fs': {'type': 'string', 'description': 'The name of the Lustre filesystem. One of: {}.'.format(', '.join(settings.LUSTRE_FS_NAMES))},
+                },
+                'required': ['fs'],
+            },
+        )
         tools.append(TOP_LUSTRE_TOOL)
     return tools
 

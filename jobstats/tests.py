@@ -656,3 +656,92 @@ class ApiAccessControlTestCase(McpRequestMixin, CustomTestCase):
         result = self.mcp_tool_call(self.client, token, 'user_summary',
                                     {'username': settings.TESTS_ADMIN})
         self.assertTrue(result['isError'])
+
+
+# tests run only against the writable fixture database of the
+# fixture test stack (CI_TESTS).
+@skipUnless(os.environ.get('CI_TESTS'), 'needs the fixture test stack')
+class JobStateFilterTestCase(CustomTestCase):
+    """The status filter of the jobstats page selects the states by
+    their display name in /api/jobs/?format=datatables&status=..., so
+    the names must match the choices of the state field."""
+
+    JOB_PENDING = 999101
+    JOB_RUNNING = 999102
+    JOB_TIMEOUT = 999103
+
+    def setUp(self):
+        super().setUp()
+        self.create_job(self.JOB_PENDING, JobTable.StatesJob.PENDING.value)
+        self.create_job(self.JOB_RUNNING, JobTable.StatesJob.RUNNING.value)
+        self.create_job(self.JOB_TIMEOUT, JobTable.StatesJob.TIMEOUT.value)
+
+    def tearDown(self):
+        # The slurm fixture database is shared by all the tests, so
+        # remove the jobs that the tests create
+        JobTable.objects.using('slurm').filter(id_job__in=[
+            self.JOB_PENDING, self.JOB_RUNNING, self.JOB_TIMEOUT]).delete()
+        super().tearDown()
+
+    def create_job(self, job_id, state):
+        # .using('slurm') targets the slurm alias explicitly, because
+        # the database router does not route ORM writes to it
+        assoc = AssocTable.objects.get(user=settings.TESTS_USER)
+        now = 1799000000
+        JobTable.objects.using('slurm').create(
+            mod_time=now, deleted=0, account=assoc.acct,
+            array_max_tasks=1, array_task_pending=0, cpus_req=1,
+            derived_ec=0, exit_code=0, flags=0,
+            job_name='state-filter-job', id_assoc=assoc,
+            id_array_job=0, id_array_task=0, id_job=job_id,
+            id_qos=1, id_resv=0, id_wckey=0,
+            id_user=username_to_uid(settings.TESTS_USER), id_group=0,
+            kill_requid=0, state_reason_prev=0, mem_req=0,
+            nodelist='compute1', nodes_alloc=1, partition='main',
+            priority=0,
+            state=state,
+            timelimit=3600, time_submit=now, time_eligible=now,
+            time_start=now + 36, time_end=now + 36,
+            time_suspended=0, gres_used='', wckey='',
+            work_dir='/home/{}'.format(settings.TESTS_USER),
+            tres_alloc='', tres_req='')
+
+    def filter_jobs(self, status):
+        # The same request the DataTables filter of the jobstats page
+        # sends when the user selects statuses
+        response = self.user_client.get(
+            '/api/jobs/?format=datatables&status={}'.format(status))
+        self.assertEqual(response.status_code, 200)
+        jobs = response.json()['data']
+        for job in jobs:
+            self.assertEqual(job['username'], settings.TESTS_USER)
+        return jobs
+
+    def assert_job_ids(self, jobs, expected):
+        self.assertEqual({job['id_job'] for job in jobs}, expected)
+
+    def test_filter_single_state(self):
+        jobs = self.filter_jobs('Pending')
+        self.assert_job_ids(jobs, {self.JOB_PENDING})
+        self.assertEqual({job['get_state_display'] for job in jobs},
+                         {'Pending'})
+
+    def test_filter_multiple_states(self):
+        jobs = self.filter_jobs('Pending,Timeout')
+        self.assert_job_ids(jobs, {self.JOB_PENDING, self.JOB_TIMEOUT})
+
+    def test_filter_includes_fixture_jobs(self):
+        # The fixture database has a running job (id 3) and two
+        # completed jobs (ids 1 and 2) of the test user
+        jobs = self.filter_jobs('Running')
+        self.assert_job_ids(jobs, {3, self.JOB_RUNNING})
+        jobs = self.filter_jobs('Complete')
+        self.assert_job_ids(jobs, {1, 2})
+
+    def test_filter_state_without_jobs_is_empty(self):
+        # valid states with no job in the fixture database
+        self.assert_job_ids(self.filter_jobs('OOM'), set())
+        self.assert_job_ids(self.filter_jobs('Deadline'), set())
+
+    def test_filter_unknown_state_is_empty(self):
+        self.assert_job_ids(self.filter_jobs('NotAState'), set())

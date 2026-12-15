@@ -124,7 +124,7 @@
   <option value="Node Fail">Node Fail</option>
   <option value="Preempted">Preempted</option>
   <option value="Boot Fail">Boot Fail</option>
-  <option value="End">End</option>
+  <option value="Deadline">Deadline</option>
   <option value="OOM">OOM</option>
 </select>
 
@@ -186,8 +186,6 @@ $(document).ready(function() {
         return 'success';
       case 'Preempted':
         return 'warning';
-      case 'End':
-        return 'success';
       default:
         return 'danger';
     }

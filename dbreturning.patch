@@ -1,0 +1,15 @@
+--- /opt/userportal-env/lib/python3.12/site-packages/django/db/backends/mysql/features.py
++++ /opt/userportal-env/lib/python3.12/site-packages/django/db/backends/mysql/features.py
+@@ -185,7 +185,11 @@
+
+     @cached_property
+     def can_return_columns_from_insert(self):
+-        return self.connection.mysql_is_mariadb
++        # MariaDB supports INSERT ... RETURNING only from 10.5; this host runs
++        # 10.3, so fall back to the lastrowid path instead of RETURNING.
++        if self.connection.mysql_is_mariadb:
++            return self.connection.mysql_version >= (10, 5)
++        return False
+
+     can_return_rows_from_bulk_insert = property(
+         operator.attrgetter("can_return_columns_from_insert")

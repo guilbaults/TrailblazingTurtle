@@ -55,7 +55,8 @@ def graph_lustre_mdt(request, fs):
     stats = prom.query_prometheus_multiple(
         query,
         request.start,
-        end=request.end)
+        end=request.end,
+        step=request.step)
 
     data = []
     for line in stats:

@@ -1,0 +1,25 @@
+# The image must not contain the local settings or key material.
+# The production container copies the settings from /secrets at start
+# (run-django-production.sh). The test container copies the LDAP
+# helpers from example/ in its command.
+
+# Local settings with the live credentials
+userportal/settings/*-local.py
+# The local LDAP helper that the host generates
+userportal/local.py
+
+# SAML key material
+private.key
+public.cert
+idp_metadata.xml
+
+# Local state that the image does not need
+.git/
+.scratch/
+.vscode/
+.qwen/
+.DS_Store
+# The local virtualenv
+env/
+# The static files that the build generates
+collected-static/

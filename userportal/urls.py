@@ -65,7 +65,21 @@ if "djangosaml2" in settings.INSTALLED_APPS:
             path('test/', djangosaml2.views.EchoAttributesView.as_view()),
         ]
 
+if "mozilla_django_oidc" in settings.INSTALLED_APPS:
+    urlpatterns += [
+        path('oidc/', include('mozilla_django_oidc.urls')),
+    ]
+
+if getattr(settings, 'JWT_OAUTH2_AUTH_ENABLED', False):
+    from userportal.views import OAuth2JWTLoginView, OAuth2JWTCallbackView
+    urlpatterns += [
+        path('oauth2/login/', OAuth2JWTLoginView.as_view(), name='oauth2_jwt_login'),
+        path('oauth2/callback/', OAuth2JWTCallbackView.as_view(), name='oauth2_jwt_callback'),
+    ]
+
 if 'jobstats' in settings.INSTALLED_APPS:
+    from jobstats.mcp import mcp_view
+    urlpatterns.append(path('mcp/', mcp_view))
     urlpatterns.append(path('secure/jobstats/', include('jobstats.urls')))
 
 if 'accountstats' in settings.INSTALLED_APPS:
@@ -91,3 +105,6 @@ if 'search' in settings.INSTALLED_APPS:
 
 if 'nodes' in settings.INSTALLED_APPS:
     urlpatterns.append(path('secure/nodes/', include('nodes.urls')))
+
+if 'tokens' in settings.INSTALLED_APPS:
+    urlpatterns.append(path('secure/api-access/', include('tokens.urls')))

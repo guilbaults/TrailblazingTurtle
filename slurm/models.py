@@ -194,7 +194,7 @@ class JobTable(models.Model):
         NODE_FAIL = 7
         PREEMPTED = 8
         BOOT_FAIL = 9
-        END = 10
+        DEADLINE = 10
         OOM = 11
 
     def get_state_display(self):
@@ -321,7 +321,7 @@ class JobTable(models.Model):
                  ('Held', 1 << 21), ('Signaling', 1 << 22)]
         states = ['Pending', 'Running', 'Suspended', 'Complete', 'Cancelled',
                   'Failed', 'Timeout', 'Node failed', 'Preempted',
-                  'Boot failed', 'End', 'OOM']
+                  'Boot failed', 'Deadline', 'OOM']
         # process this the same way as slurm does, per
         #  src/common/slurm_protocol_defs.c:job_state_string()
         for (s, bit) in flags:
@@ -338,9 +338,9 @@ class JobTable(models.Model):
                 return 'info'
             case 'Running':
                 return 'primary'
-            case 'Complete' | 'End':
+            case 'Complete':
                 return 'success'
-            case ('Cancelled' | 'Failed' | 'Timeout' | 'Node failed' | 'Boot failed' | 'OOM'):
+            case ('Cancelled' | 'Failed' | 'Timeout' | 'Node failed' | 'Boot failed' | 'Deadline' | 'OOM'):
                 return 'danger'
             case 'Suspended' | 'Preempted' | _:
                 return 'warning'

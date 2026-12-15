@@ -198,7 +198,7 @@ class JobTable(models.Model):
         OOM = 11
 
     def get_state_display(self):
-        return self.state()
+        return self.status()
 
     job_db_inx = models.BigAutoField(primary_key=True)
     mod_time = models.PositiveBigIntegerField()

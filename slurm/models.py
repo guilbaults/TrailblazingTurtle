@@ -234,7 +234,7 @@ class JobTable(models.Model):
     node_inx = models.TextField(blank=True, null=True)
     partition = models.TextField()
     priority = models.PositiveIntegerField()
-    state = models.PositiveIntegerField()
+    state = models.PositiveIntegerField(choices=StatesJob.choices)
     timelimit = models.PositiveIntegerField()
     time_submit = models.PositiveBigIntegerField()
     time_eligible = models.PositiveBigIntegerField()
